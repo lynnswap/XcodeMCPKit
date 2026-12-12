@@ -110,13 +110,15 @@ def matching_releases(github, tag):
         page += 1
 
 
-def publish_tagged(github, tag, sha, run_id, paths):
+def publish_tagged(github, tag, sha, run_id, paths, notes):
     prerelease = is_prerelease(tag)
     check_sha(sha)
     if not re.fullmatch(r"[0-9]+", run_id):
         raise ReleaseError("Use the GitHub Actions run ID.")
 
     marker = f"<!-- XcodeMCPKit release run {run_id} at {sha} -->"
+    verified = dict(tag_name=tag, target_commitish=sha, name=notes["name"],
+                    body=marker + "\n\n" + notes["body"], prerelease=prerelease)
     files = {path.name: path for path in paths}
     if not files or len(files) != len(paths):
         raise ReleaseError("Release assets must have distinct names.")
@@ -128,11 +130,6 @@ def publish_tagged(github, tag, sha, run_id, paths):
     def require_tag():
         if check_tag(github, tag, sha) is None:
             raise ReleaseError(f"Missing release tag {tag}.")
-
-    def check_release(release):
-        if (release["tag_name"] != tag or release["target_commitish"] != sha or release["prerelease"] != prerelease
-                or marker not in (release.get("body") or "").splitlines()):
-            raise ReleaseError(f"Release {tag} belongs to a different publication.")
 
     def missing_assets(release):
         remaining = dict(files)
@@ -153,12 +150,9 @@ def publish_tagged(github, tag, sha, run_id, paths):
     matches = matching_releases(github, tag)
     if len(matches) > 1:
         raise ReleaseError(f"Multiple releases use {tag}.")
-    release = matches[0] if matches else github.api(
-        "releases", "POST", dict(tag_name=tag, target_commitish=sha,
-                                 body=marker, draft=True, prerelease=prerelease,
-                                 generate_release_notes=True))
-    check_release(release)
-    verified = publication_fields(release)
+    release = matches[0] if matches else github.api("releases", "POST", dict(verified, draft=True))
+    if publication_fields(release) != verified:
+        raise ReleaseError(f"Release {tag} belongs to a different publication or its content changed.")
     pending = missing_assets(release)
     if release["draft"]:
         if pending:
@@ -322,6 +316,7 @@ def main():
     tagged.add_argument("--version", required=True)
     tagged.add_argument("--target", required=True)
     tagged.add_argument("--run-id", required=True)
+    tagged.add_argument("--notes", required=True, type=Path)
     tagged.add_argument("--release-dir", required=True, type=Path)
     notify = commands.add_parser("dispatch-tap", help="Request a bottle for a published stable release")
     notify.add_argument("--source-repository", required=True)
@@ -363,7 +358,8 @@ def main():
             return 0
         verify_package(arguments.release_dir, arguments.version)
         paths = [arguments.release_dir / name for name in asset_names(arguments.version)]
-        publish_tagged(GitHub(arguments.repo), arguments.version, arguments.target, arguments.run_id, paths)
+        notes = json.loads(arguments.notes.read_text(encoding="utf-8"))
+        publish_tagged(GitHub(arguments.repo), arguments.version, arguments.target, arguments.run_id, paths, notes)
     except (ReleaseError, ValueError, OSError, subprocess.CalledProcessError) as error:
         print(error, file=sys.stderr)
         return 1

@@ -65,7 +65,7 @@ class FakeGitHub:
                 return [draft(id=i, tag_name=f"old-{i}") for i in range(100)]
             return [copy.deepcopy(self.release)] if self.release else []
         if path == "releases" and method == "POST":
-            self.release = dict(data, id=42, name=data["tag_name"], assets=[], html_url="https://github.com/example/project/releases/42")
+            self.release = dict(data, id=42, assets=[], html_url="https://github.com/example/project/releases/42")
             return copy.deepcopy(self.release)
         if path == "actions/workflows/update-formula.yml/dispatches":
             if self.dispatch_error:
@@ -111,7 +111,8 @@ class ReleaseTests(unittest.TestCase):
 
     def publish(self, github):
         paths = [self.release_dir / name for name in release.asset_names("v0.1.0")]
-        release.publish_tagged(github, "v0.1.0", SHA, "123", paths)
+        release.publish_tagged(github, "v0.1.0", SHA, "123", paths,
+                               dict(name="v0.1.0", body="Generated notes"))
 
     def test_stable_tag_notification_starts_only_the_main_tap_workflow(self):
         github = FakeGitHub()
@@ -180,7 +181,7 @@ class ReleaseTests(unittest.TestCase):
             target_commitish=OTHER, prerelease=True)
         self.publish(github)
         self.assertEqual(release.publication_fields(github.release), dict(
-            name="v0.1.0", body=f"<!-- XcodeMCPKit release run 123 at {SHA} -->",
+            name="v0.1.0", body=f"<!-- XcodeMCPKit release run 123 at {SHA} -->\n\nGenerated notes",
             tag_name="v0.1.0", target_commitish=SHA, prerelease=False))
         self.assertFalse(github.release["draft"])
 
@@ -205,6 +206,20 @@ class ReleaseTests(unittest.TestCase):
                     self.publish(github)
                 self.assertTrue(github.release["draft"])
                 self.assertEqual(github.tag, SHA)
+
+    def test_retry_rejects_edited_notes_even_when_the_run_marker_remains(self):
+        github = FakeGitHub()
+        github.tag = SHA
+        github.publish_error = True
+        with self.assertRaises(release.APIError):
+            self.publish(github)
+        github.publish_error = False
+        github.release["body"] += "\nChanged after upload"
+        writes = len(github.writes)
+        with self.assertRaises(release.ReleaseError):
+            self.publish(github)
+        self.assertTrue(github.release["draft"])
+        self.assertEqual(len(github.writes), writes)
 
     def test_retry_preserves_existing_uploads_and_completes_the_same_draft(self):
         github = FakeGitHub()

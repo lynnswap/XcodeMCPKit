@@ -83,8 +83,9 @@ Use the same Developer ID team as the tap's bottle verifier (`58KPFKMJJW`).
 ## Retry and legacy drafts
 
 Choose **Re-run failed jobs** on the original run to reuse successful builds
-and the signed artifact. The publisher resumes its own draft, checks uploaded
-digests and uploads missing files. Rebuilding and signing again can change
+and the signed artifact. The publisher compares the draft with the original
+title and body saved in the release notes artifact. Restore those fields if
+they were edited. It checks uploaded digests and uploads missing files. Rebuilding and signing again can change
 the archive digest. If publication already finished, the publisher verifies
 the assets without replacing them. Check the tap's Actions history before
 retrying a dispatch whose response was lost.

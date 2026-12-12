@@ -32,7 +32,8 @@ class TaggedPublicationTests(unittest.TestCase):
                     digest="sha256:" + hashlib.sha256(path.read_bytes()).hexdigest())
 
     def publish(self):
-        release.publish_tagged(self.github, self.tag, self.sha, "123", self.paths)
+        release.publish_tagged(self.github, self.tag, self.sha, "123", self.paths,
+                               dict(name=self.tag, body="Generated notes"))
 
     def test_creates_draft_then_publishes_verified_assets(self):
         self.matches.return_value = []
@@ -46,7 +47,7 @@ class TaggedPublicationTests(unittest.TestCase):
 
     def test_prerelease_does_not_replace_latest(self):
         self.tag = "v1.2.3-rc.1"
-        self.release.update(tag_name=self.tag, prerelease=True, assets=[self.asset(path) for path in self.paths])
+        self.release.update(name=self.tag, tag_name=self.tag, prerelease=True, assets=[self.asset(path) for path in self.paths])
         self.github.api.side_effect = [self.release, dict(self.release, draft=False)]
         self.publish()
         self.assertEqual(self.github.api.call_args.args[2]["make_latest"], "false")
