@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create an approved draft and dispatch CI, or verify/publish it from Actions."""
+"""Publish a tested tag, dispatch the tap update, or check a legacy draft."""
 
 import argparse
 import base64
@@ -12,7 +12,7 @@ import sys
 from urllib.parse import quote
 
 
-from package_release import asset_names, is_prerelease
+from package_release import BINARY_ARCHIVE, asset_names, is_prerelease, verify as verify_package
 
 HOMEBREW_TAP = "lynnswap/homebrew-tap"
 
@@ -99,40 +99,6 @@ def check_tag(github, tag, sha):
     return actual
 
 
-def ensure_tag(github, tag, sha):
-    if check_tag(github, tag, sha) is None:
-        try:
-            github.api("git/refs", "POST", dict(ref="refs/tags/" + tag, sha=sha))
-        except APIError as error:
-            if error.status != 422 or check_tag(github, tag, sha) is None:
-                raise ReleaseError(
-                    f"{error}\nCould not create the approved tag. Inspect tag rules "
-                    "and the caller's Contents and Workflows write permissions before retrying start. "
-                    "Publication stopped; do not change the approved target without a new approval."
-                ) from error
-
-
-def require_tag(github, tag, sha):
-    if check_tag(github, tag, sha) is None:
-        raise ReleaseError(f"Tag {tag} is missing. Run the same start command before continuing.")
-
-
-def prepare_source(github, release_id, sha, digest):
-    release = verify(github, release_id, sha, digest)
-    if not release["draft"] and tag_commit(github, release["tag_name"]) != sha:
-        raise ReleaseError("The published release no longer has its approved tag.")
-    try:
-        require_tag(github, release["tag_name"], sha)
-        release = verify(github, release_id, sha, digest)
-    except ReleaseError as error:
-        raise ReleaseError(
-            f"{error}\nSource tag {release['tag_name']} may remain. "
-            "Inspect the tag and rerun the failed job with the same approved target."
-        ) from error
-    print(f"Public source tag: {release['tag_name']} at {sha}")
-    return release
-
-
 def matching_releases(github, tag):
     matches = []
     page = 1
@@ -144,6 +110,69 @@ def matching_releases(github, tag):
         page += 1
 
 
+def publish_tagged(github, tag, sha, run_id, paths, notes):
+    prerelease = is_prerelease(tag)
+    check_sha(sha)
+    if not re.fullmatch(r"[0-9]+", run_id):
+        raise ReleaseError("Use the GitHub Actions run ID.")
+
+    marker = f"<!-- XcodeMCPKit release run {run_id} at {sha} -->"
+    verified = dict(tag_name=tag, target_commitish=sha, name=notes["name"],
+                    body=marker + "\n\n" + notes["body"], prerelease=prerelease)
+    files = {path.name: path for path in paths}
+    if not files or len(files) != len(paths):
+        raise ReleaseError("Release assets must have distinct names.")
+    digests = {}
+    for name, path in files.items():
+        with path.open("rb") as source:
+            digests[name] = "sha256:" + hashlib.file_digest(source, "sha256").hexdigest()
+
+    def require_tag():
+        if check_tag(github, tag, sha) is None:
+            raise ReleaseError(f"Missing release tag {tag}.")
+
+    def missing_assets(release):
+        remaining = dict(files)
+        seen = set()
+        for asset in release["assets"]:
+            name = asset["name"]
+            if name not in files or name in seen:
+                raise ReleaseError(f"Unexpected asset on release {tag}: {name}")
+            seen.add(name)
+            if release["draft"] and asset["state"] == "starter":
+                continue
+            if asset["state"] != "uploaded" or asset.get("digest") != digests[name]:
+                raise ReleaseError(f"Release asset does not match the verified file: {name}")
+            del remaining[name]
+        return list(remaining.values())
+
+    require_tag()
+    matches = matching_releases(github, tag)
+    if len(matches) > 1:
+        raise ReleaseError(f"Multiple releases use {tag}.")
+    release = matches[0] if matches else github.api("releases", "POST", dict(verified, draft=True))
+    if publication_fields(release) != verified:
+        raise ReleaseError(f"Release {tag} belongs to a different publication or its content changed.")
+    pending = missing_assets(release)
+    if release["draft"]:
+        if pending:
+            github.upload(tag, pending)
+        release_path = f"releases/{release['id']}"
+        release = github.api(release_path)
+        if publication_fields(release) != verified:
+            raise ReleaseError(f"Release {tag} changed during upload.")
+        pending = missing_assets(release)
+        if pending:
+            raise ReleaseError(f"Release {tag} is missing verified assets.")
+        require_tag()
+        if release["draft"]:
+            release = github.api(release_path, "PATCH", dict(
+                verified, draft=False, make_latest="false" if prerelease else "legacy"))
+    if release["draft"] or publication_fields(release) != verified or missing_assets(release):
+        raise ReleaseError(f"Release {tag} is not fully published.")
+    print(f"Published: {release['html_url']}")
+
+
 def dispatch_tap(github, source_repository, tag, sha, release_dir):
     if is_prerelease(tag):
         print("Prereleases do not start stable tap updates.")
@@ -152,64 +181,16 @@ def dispatch_tap(github, source_repository, tag, sha, release_dir):
         result = github.api("actions/workflows/update-formula.yml/dispatches", "POST",
                             dict(ref="main", inputs=dict(source_repository=source_repository,
                                 source_tag=tag, source_sha=sha,
-                                source_sha256=hashlib.sha256((release_dir / asset_names(tag)[0]).read_bytes()).hexdigest(),
+                                source_sha256=hashlib.sha256((release_dir / BINARY_ARCHIVE).read_bytes()).hexdigest(),
                                 formula_sha256=hashlib.sha256((release_dir / "xcode-mcpkit.rb").read_bytes()).hexdigest())))
     except ReleaseError as error:
         raise ReleaseError(
-            f"{error}\nPublic source tag {tag} remains. Tap dispatch acceptance may be uncertain; "
+            f"{error}\nRelease {tag} remains published. Tap dispatch acceptance may be uncertain; "
             "inspect the tap's Actions runs before retrying the notification."
         ) from error
     print(f"Tap update dispatch accepted for {source_repository} {tag}.")
     url = result.get("html_url") if isinstance(result, dict) else None
     print(f"Actions: {url or f'https://github.com/{github.repository}/actions/workflows/update-formula.yml'}")
-
-
-def start(github, tag, sha, title, notes):
-    check_sha(sha)
-    prerelease = is_prerelease(tag)
-    if not notes.strip():
-        raise ReleaseError("Supply the approved release notes before starting publication.")
-    if github.api("commits/" + sha)["sha"] != sha:
-        raise ReleaseError("The target is not the requested commit.")
-    branch = github.api("")["default_branch"]
-    check_tag(github, tag, sha)
-    matches = matching_releases(github, tag)
-    if len(matches) > 1:
-        raise ReleaseError(f"Multiple releases use {tag}; select the intended draft first.")
-    requested = dict(tag_name=tag, target_commitish=sha, name=title,
-                     body=notes, prerelease=prerelease)
-    if matches:
-        release = matches[0]
-        if not release["draft"]:
-            raise ReleaseError(f"{tag} is already published.")
-        if any(release[key] != value for key, value in requested.items()):
-            raise ReleaseError("The existing draft differs from the supplied target or content; it was not changed.")
-    else:
-        release = github.api("releases", "POST", dict(requested, draft=True))
-    print(f"Draft: {release['html_url']}", flush=True)
-    digest = fingerprint(release)
-    try:
-        ensure_tag(github, tag, sha)
-        verify(github, release["id"], sha, digest)
-    except ReleaseError as error:
-        raise ReleaseError(
-            f"{error}\nDraft {release['id']} and any created tag remain. "
-            "No validation was dispatched."
-        ) from error
-    print(f"Tag: {tag} at {sha}", flush=True)
-    inputs = dict(release_id=str(release["id"]), target_sha=sha,
-                  content_digest=digest)
-    try:
-        github.api("actions/workflows/release.yml/dispatches", "POST",
-                   dict(ref=branch, inputs=inputs))
-    except ReleaseError as error:
-        raise ReleaseError(
-            f"{error}\nDraft {release['id']} and tag {tag} remain. Dispatch acceptance may be uncertain; "
-            "inspect Actions before retrying the same command."
-        ) from error
-    print(f"Target: {sha}")
-    print("Release workflow dispatch accepted. Successful checks will publish this draft.")
-    print(f"Actions: https://github.com/{github.repository}/actions/workflows/release.yml")
 
 
 def verify(github, release_id, sha, digest):
@@ -221,15 +202,6 @@ def verify(github, release_id, sha, digest):
         raise ReleaseError("The prerelease state does not match the version tag.")
     check_tag(github, release["tag_name"], sha)
     return release
-
-
-def verify_uploaded_assets(release, expected):
-    assets = release["assets"]
-    if sorted(asset["name"] for asset in assets) != sorted(expected):
-        raise ReleaseError("The uploaded release asset set is not exact.")
-    for asset in assets:
-        if asset["state"] != "uploaded" or asset.get("digest") != expected[asset["name"]]:
-            raise ReleaseError(f"Uploaded asset does not match the verified file: {asset['name']}")
 
 
 def formula_string(formula, field, indent="  "):
@@ -250,10 +222,23 @@ def formula_number(formula, field, indent="  "):
     return int(match[1])
 
 
+def formula_archive(url):
+    match = re.fullmatch(
+        r"(https://github\.com/[^/]+/[^/]+)/(?:archive/refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)\.tar\.gz"
+        r"|releases/download/(v[0-9]+\.[0-9]+\.[0-9]+)/" + re.escape(BINARY_ARCHIVE) + ")", url)
+    if not match:
+        raise ReleaseError("The Formula does not reference a recognized release archive.")
+    return match[1], match[2] or match[3], BINARY_ARCHIVE if match[3] else asset_names(match[2], legacy=True)[0]
+
+
 def verify_homebrew_ready(github, tag, release_dir):
     try:
         expected_formula = (release_dir / "xcode-mcpkit.rb").read_text()
-        source_digest = hashlib.sha256((release_dir / asset_names(tag)[0]).read_bytes()).hexdigest()
+        expected_url = formula_string(expected_formula, "url")
+        repository, version_tag, archive = formula_archive(expected_url)
+        if version_tag != tag:
+            raise ReleaseError("The prepared Formula references a different release tag.")
+        source_digest = hashlib.sha256((release_dir / archive).read_bytes()).hexdigest()
         main_sha = github.api("commits/main")["sha"]
         try:
             entry = github.api(f"contents/Formula/xcode-mcpkit.rb?ref={main_sha}")
@@ -263,10 +248,9 @@ def verify_homebrew_ready(github, tag, release_dir):
             raise HomebrewPending("The first Formula has not been published yet.") from error
         formula = base64.b64decode(entry["content"]).decode("utf-8")
         actual_url = formula_string(formula, "url")
-        expected_url = formula_string(expected_formula, "url")
         if actual_url != expected_url:
-            prefix = expected_url.rsplit("/", 1)[0] + "/"
-            if actual_url.startswith(prefix) and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz", actual_url[len(prefix):]):
+            actual_repo, actual_tag, _ = formula_archive(actual_url)
+            if actual_repo == repository and actual_tag != tag:
                 raise HomebrewPending("The public Formula still names a different stable source tag.")
             raise ReleaseError("The public Formula does not match the prepared source URL.")
         if formula_string(formula, "sha256").lower() != source_digest:
@@ -324,67 +308,17 @@ def verify_homebrew_ready(github, tag, release_dir):
         ) from error
 
 
-def publish(github, release_id, sha, digest, release_dir, tested_delivery=None):
-    release = verify(github, release_id, sha, digest)
-    tag = release["tag_name"]
-    require_tag(github, tag, sha)
-    names = asset_names(tag)
-    paths = [release_dir / name for name in names]
-    expected = {path.name: "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
-                for path in paths}
-    if not release["draft"]:
-        if tag_commit(github, tag) != sha:
-            raise ReleaseError("The published release no longer has its approved tag.")
-        verify_uploaded_assets(release, expected)
-        print(f"Already published: {release['html_url']}")
-        return
-    identity_fields = ("formula_sha256", "bottle_sha256", "bottle_url")
-    if not release["prerelease"] and (not tested_delivery or not all(tested_delivery.get(key) for key in identity_fields)):
-        raise ReleaseError("Supply the installed and verified Formula and bottle identity before stable publication.")
-
-    unexpected = [asset["name"] for asset in release["assets"] if asset["name"] not in names]
-    if unexpected:
-        raise ReleaseError(f"Remove unexpected draft assets before retrying: {', '.join(unexpected)}")
-    try:
-        github.upload(tag, paths)
-        release = verify(github, release_id, sha, digest)
-        verify_uploaded_assets(release, expected)
-        require_tag(github, tag, sha)
-        release = verify(github, release_id, sha, digest)
-        verify_uploaded_assets(release, expected)
-        if not release["prerelease"]:
-            current = verify_homebrew_ready(GitHub(HOMEBREW_TAP), tag, release_dir)
-            if any(current[key] != tested_delivery[key] for key in identity_fields):
-                raise ReleaseError(
-                    "The public Formula or bottle changed after installation verification. "
-                    "Re-run Verify published tap installation and its dependent jobs to test the current bottle."
-                )
-        published = github.api(
-            f"releases/{release_id}", "PATCH",
-            dict(publication_fields(release), draft=False,
-                 make_latest="false" if release["prerelease"] else "legacy"),
-        )
-    except (ReleaseError, subprocess.CalledProcessError) as error:
-        raise ReleaseError(
-            f"{error}\nDraft/assets or tag {tag} may remain; publication may be uncertain. "
-            "Inspect the release and address the reported failure before retrying."
-        ) from error
-    if published["draft"] or fingerprint(published) != digest:
-        raise ReleaseError("GitHub's publication response did not preserve the approved release.")
-    verify_uploaded_assets(published, expected)
-    print(f"Published: {published['html_url']}")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    launch = commands.add_parser("start", help="Create/reuse an approved tag and draft, then start validation")
-    launch.add_argument("version")
-    launch.add_argument("--target", required=True, help="Approved full commit SHA")
-    launch.add_argument("--notes-file", required=True, type=Path)
-    launch.add_argument("--title", help="Defaults to the version")
-    launch.add_argument("--repo", required=True)
-    notify = commands.add_parser("dispatch-tap", help="Start the tap update after approved stable tag creation")
+    tagged = commands.add_parser("publish-tagged", help="Publish or resume a tagged release")
+    tagged.add_argument("--repo", required=True)
+    tagged.add_argument("--version", required=True)
+    tagged.add_argument("--target", required=True)
+    tagged.add_argument("--run-id", required=True)
+    tagged.add_argument("--notes", required=True, type=Path)
+    tagged.add_argument("--release-dir", required=True, type=Path)
+    notify = commands.add_parser("dispatch-tap", help="Request a bottle for a published stable release")
     notify.add_argument("--source-repository", required=True)
     notify.add_argument("--version", required=True)
     notify.add_argument("--target", required=True)
@@ -394,19 +328,6 @@ def main():
         homebrew.add_argument("--version", required=True)
         homebrew.add_argument("--release-dir", required=True, type=Path)
         homebrew.add_argument("--github-output", type=Path)
-    for name in ("verify", "prepare-source", "publish"):
-        command = commands.add_parser(name, help="Internal Actions entry point")
-        command.add_argument("--repo", required=True)
-        command.add_argument("--release-id", required=True, type=int)
-        command.add_argument("--target", required=True)
-        command.add_argument("--digest", required=True)
-        if name != "publish":
-            command.add_argument("--github-output", type=Path)
-        else:
-            command.add_argument("--release-dir", required=True, type=Path)
-            command.add_argument("--tested-formula-sha256")
-            command.add_argument("--tested-bottle-sha256")
-            command.add_argument("--tested-bottle-url")
     arguments = parser.parse_args()
     try:
         if arguments.command == "dispatch-tap":
@@ -435,27 +356,10 @@ def main():
             else:
                 print(json.dumps(evidence) if required else "Prereleases do not require stable tap publication.")
             return 0
-        github = GitHub(arguments.repo)
-        if arguments.command == "start":
-            start(github, arguments.version, arguments.target,
-                  arguments.title or arguments.version,
-                  arguments.notes_file.read_text(encoding="utf-8"))
-        elif arguments.command != "publish":
-            operation = prepare_source if arguments.command == "prepare-source" else verify
-            release = operation(github, arguments.release_id, arguments.target, arguments.digest)
-            if arguments.github_output:
-                with arguments.github_output.open("a", encoding="utf-8") as output:
-                    output.write(f"version={release['tag_name']}\n")
-                    output.write(f"prerelease={'true' if release['prerelease'] else 'false'}\n")
-                    output.write(f"release_url={release['html_url']}\n")
-                    output.write(f"source_url=https://github.com/{github.repository}/archive/refs/tags/{release['tag_name']}.tar.gz\n")
-            print(f"Verified: {release['html_url']} at {arguments.target}")
-        else:
-            publish(github, arguments.release_id, arguments.target, arguments.digest,
-                    arguments.release_dir,
-                    dict(formula_sha256=arguments.tested_formula_sha256,
-                         bottle_sha256=arguments.tested_bottle_sha256,
-                         bottle_url=arguments.tested_bottle_url))
+        verify_package(arguments.release_dir, arguments.version)
+        paths = [arguments.release_dir / name for name in asset_names(arguments.version)]
+        notes = json.loads(arguments.notes.read_text(encoding="utf-8"))
+        publish_tagged(GitHub(arguments.repo), arguments.version, arguments.target, arguments.run_id, paths, notes)
     except (ReleaseError, ValueError, OSError, subprocess.CalledProcessError) as error:
         print(error, file=sys.stderr)
         return 1

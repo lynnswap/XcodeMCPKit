@@ -74,7 +74,7 @@ async def exercise(request, fixture):
     await request(None, "notifications/initialized")
     tools = await request(2, "tools/list")
     names = {tool["name"] for tool in tools["tools"]}
-    if not {"XcodeRead", "XcodeListWorkspaces"} <= names:
+    if not {"XcodeListTargets", "XcodeListWorkspaces"} <= names:
         raise RuntimeError("Installed native backend is missing required headless tools")
     listed = await request(3, "tools/call", dict(name="XcodeListWorkspaces", arguments={}))
     if listed.get("isError"):
@@ -82,11 +82,16 @@ async def exercise(request, fixture):
     workspaces = listed.get("structuredContent", {}).get("workspaces", [])
     if any(workspace.get("kind") == "gui" for workspace in workspaces):
         raise RuntimeError("Installed server exposed GUI workspaces during headless discovery")
-    result = await request(4, "tools/call", dict(name="XcodeRead", arguments=dict(
-        workspaceIdentifier=str(fixture / "ProxyToolVerifierFixture.xcodeproj"),
-        filePath="ProxyToolVerifierFixture/VerifierCore.swift", limit=40)))
-    if result.get("isError") or "VerifierCore" not in json.dumps(result):
-        raise RuntimeError(f"Installed native backend could not read the fixture: {result}")
+    workspace = str(fixture / "ProxyToolVerifierFixture.xcodeproj")
+    result = await request(4, "tools/call", dict(name="XcodeListTargets", arguments=dict(workspaceIdentifier=workspace)))
+    targets = result.get("structuredContent", {}).get("targets", [])
+    if result.get("isError") or not any(target["name"] == "ProxyToolVerifierFixtureTests" for target in targets):
+        raise RuntimeError(f"Installed native backend could not list the fixture targets: {result}")
+    if "XcodeRead" in names:
+        result = await request(5, "tools/call", dict(name="XcodeRead", arguments=dict(
+            workspaceIdentifier=workspace, filePath="ProxyToolVerifierFixture/VerifierCore.swift", limit=40)))
+        if result.get("isError") or "VerifierCore" not in json.dumps(result):
+            raise RuntimeError(f"Installed native backend could not read the fixture: {result}")
 
 
 def verify_closed_pipes(executable, artifacts, environment):
@@ -154,11 +159,14 @@ async def verify(prefix, version, fixture_source):
                 if native.returncode:
                     raise RuntimeError(f"Native helper exited with {native.returncode}")
                 server_process = await launch(server, "--host", "127.0.0.1", "--port", "0")
-                async with asyncio.timeout(60):
+
+                async def wait_for_discovery():
                     while not discovery.exists():
                         if server_process.returncode is not None:
                             raise RuntimeError(f"Server exited with {server_process.returncode}")
                         await asyncio.sleep(0.05)
+
+                await asyncio.wait_for(wait_for_discovery(), timeout=60)
                 endpoint = json.loads(discovery.read_text())["url"]
                 await exercise(http_client(endpoint), fixture)
             except BaseException:
@@ -171,7 +179,7 @@ async def verify(prefix, version, fixture_source):
                         os.killpg(process.pid, signal.SIGTERM)
                         try:
                             await asyncio.wait_for(process.wait(), timeout=15)
-                        except TimeoutError:
+                        except asyncio.TimeoutError:
                             os.killpg(process.pid, signal.SIGKILL)
                             await process.wait()
     print("Installed CLI version, native signature, early disconnect, direct MCP, and server MCP passed.")
@@ -181,10 +189,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prefix", type=Path, required=True)
     parser.add_argument("--version", required=True)
-    parser.add_argument("--fixture", type=Path)
+    parser.add_argument("--fixture", type=Path, required=True)
     args = parser.parse_args()
-    fixture = args.fixture or args.prefix / "share/xcode-mcpkit/ProxyToolVerifierFixture"
-    asyncio.run(verify(args.prefix, args.version, fixture))
+    asyncio.run(verify(args.prefix, args.version, args.fixture))
 
 
 if __name__ == "__main__":

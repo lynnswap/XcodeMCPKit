@@ -7,13 +7,13 @@ models in an owned headless process.
 
 - An Apple silicon Mac running macOS 15.4+
 - An Xcode installation with native MCP tools
-- [Homebrew](https://brew.sh/) for installation
+- [Homebrew](https://brew.sh/) or [mise](https://mise.jdx.dev/) for packaged installations
 
 ## Quick start
 
 ### Install
 
-For a new installation:
+For a new installation, use Homebrew or [pin a release with mise](#install-with-mise).
 
 ```bash
 brew install lynnswap/tap/xcode-mcpkit
@@ -86,6 +86,35 @@ Restart clients that are already running after changing their configuration.
 
 </details>
 
+## Install with mise
+
+Choose a [release](https://github.com/lynnswap/XcodeMCPKit/releases) that
+includes `xcode-mcpkit-darwin-arm64.tar.gz`. Replace `X.Y.Z` with the version
+without its leading `v` in your project's `mise.toml`.
+
+```toml
+[tools."github:lynnswap/XcodeMCPKit"]
+version = "X.Y.Z"
+asset_pattern = "xcode-mcpkit-darwin-arm64.tar.gz"
+bin_path = "bin"
+strip_components = 0
+```
+
+From the project directory, lock the version and check the archive checksum
+in `mise.lock` against `SHA256SUMS.txt` from the same release.
+
+```sh
+mise lock --platform macos-arm64 github:lynnswap/XcodeMCPKit
+mise install --locked github:lynnswap/XcodeMCPKit
+mise exec -- xcode-mcp-server
+```
+
+Keep the server running and [connect your MCP client](#connect-your-mcp-client).
+Commit `mise.toml` and `mise.lock` to share the version with your team. To
+upgrade, stop the server, change the version, repeat the commands above and
+restart connected clients. To uninstall that version, run
+`mise uninstall github:lynnswap/XcodeMCPKit@X.Y.Z`.
+
 ## Other installation options
 
 <details>
@@ -111,7 +140,7 @@ needed. The two commands and `XcodeMCPNativeHost.app` are installed together;
 keep the helper app beside the commands.
 
 Without `--bindir`, the source installer defaults to `~/.local/bin` and replaces
-existing commands there, including links created by the Homebrew migration.
+the existing server and helper there, including links created by the Homebrew migration.
 Using a separate directory keeps development builds independent of that installation.
 
 The installer also accepts `--prefix directory` to install into its `bin`
