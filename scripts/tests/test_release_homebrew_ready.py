@@ -13,6 +13,7 @@ from unittest.mock import patch
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import release
+from package_release import BINARY_ARCHIVE, render_formula
 
 
 def legacy_formula(repository, digest):
@@ -75,6 +76,24 @@ class HomebrewReadinessTests(unittest.TestCase):
             ("commits/main", "GET"),
             (f"contents/Formula/xcode-mcpkit.rb?ref={self.tap.sha}", "GET"),
             ("releases/tags/xcode-mcpkit-1.2.3", "GET")])
+
+    def test_tagged_release_verifies_the_binary_and_recognizes_pending_updates(self):
+        binary = self.root / BINARY_ARCHIVE
+        binary.write_bytes(b"signed server")
+        digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+        recipe = render_formula("v1.2.3", "example/project", digest)
+        (self.root / "xcode-mcpkit.rb").write_text(recipe)
+        current = self.formula.replace("archive/refs/tags/v1.2.3.tar.gz",
+                                       f"releases/download/v1.2.3/{BINARY_ARCHIVE}").replace(self.digest, digest)
+        for previous in (self.formula, current):
+            self.tap.formula = previous.replace("v1.2.3", "v1.2.2")
+            with self.assertRaises(release.HomebrewPending):
+                self.ready()
+        self.tap.formula = current
+        self.assertEqual(self.ready()["source_sha256"], digest)
+        binary.write_bytes(b"changed")
+        with self.assertRaisesRegex(release.ReleaseError, "SHA-256"):
+            self.ready()
 
     def test_missing_or_mismatched_source_version_bottle_or_asset_cannot_be_ready(self):
         mutations = [

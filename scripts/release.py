@@ -227,10 +227,23 @@ def formula_number(formula, field, indent="  "):
     return int(match[1])
 
 
+def formula_archive(url):
+    match = re.fullmatch(
+        r"(https://github\.com/[^/]+/[^/]+)/(?:archive/refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)\.tar\.gz"
+        r"|releases/download/(v[0-9]+\.[0-9]+\.[0-9]+)/" + re.escape(BINARY_ARCHIVE) + ")", url)
+    if not match:
+        raise ReleaseError("The Formula does not reference a recognized release archive.")
+    return match[1], match[2] or match[3], BINARY_ARCHIVE if match[3] else asset_names(match[2], legacy=True)[0]
+
+
 def verify_homebrew_ready(github, tag, release_dir):
     try:
         expected_formula = (release_dir / "xcode-mcpkit.rb").read_text()
-        source_digest = hashlib.sha256((release_dir / asset_names(tag, legacy=True)[0]).read_bytes()).hexdigest()
+        expected_url = formula_string(expected_formula, "url")
+        repository, version_tag, archive = formula_archive(expected_url)
+        if version_tag != tag:
+            raise ReleaseError("The prepared Formula references a different release tag.")
+        source_digest = hashlib.sha256((release_dir / archive).read_bytes()).hexdigest()
         main_sha = github.api("commits/main")["sha"]
         try:
             entry = github.api(f"contents/Formula/xcode-mcpkit.rb?ref={main_sha}")
@@ -240,10 +253,9 @@ def verify_homebrew_ready(github, tag, release_dir):
             raise HomebrewPending("The first Formula has not been published yet.") from error
         formula = base64.b64decode(entry["content"]).decode("utf-8")
         actual_url = formula_string(formula, "url")
-        expected_url = formula_string(expected_formula, "url")
         if actual_url != expected_url:
-            prefix = expected_url.rsplit("/", 1)[0] + "/"
-            if actual_url.startswith(prefix) and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz", actual_url[len(prefix):]):
+            actual_repo, actual_tag, _ = formula_archive(actual_url)
+            if actual_repo == repository and actual_tag != tag:
                 raise HomebrewPending("The public Formula still names a different stable source tag.")
             raise ReleaseError("The public Formula does not match the prepared source URL.")
         if formula_string(formula, "sha256").lower() != source_digest:
