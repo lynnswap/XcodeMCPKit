@@ -1,5 +1,7 @@
 """Check retry behavior at each GitHub release publication boundary."""
 import hashlib
+import os
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -77,3 +79,36 @@ class TaggedPublicationTests(unittest.TestCase):
             self.publish()
         self.github.upload.assert_not_called()
         self.github.api.assert_not_called()
+
+class SigningCleanupTests(unittest.TestCase):
+    def test_empty_search_list_is_restored_after_identity_lookup_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "libexec/XcodeMCPNativeHost.app").mkdir(parents=True)
+            (root / "libexec/xcode-mcp-server").touch()
+            temporary = root / "credentials"
+            temporary.mkdir()
+            for name, script in {
+                "base64": "cat",
+                "security": """echo "$1 $#" >> "$CALLS"
+case "$1" in
+  create-keychain) touch "$4" ;;
+  find-identity) exit 17 ;;
+esac""",
+            }.items():
+                tool = root / name
+                tool.write_text("#!/bin/sh\n" + script + "\n")
+                tool.chmod(0o755)
+            env = dict(os.environ, PATH=f"{root}:/usr/bin:/bin", CALLS=str(root / "calls"),
+                       TMPDIR=str(temporary), APPLE_TEAM_ID="TEST", DEVELOPER_ID_P12_BASE64="test",
+                       DEVELOPER_ID_P12_PASSWORD="test", NOTARY_API_PRIVATE_KEY="test",
+                       NOTARY_API_KEY_ID="test", NOTARY_API_ISSUER_ID="test")
+            result = subprocess.run(["/bin/bash", Path(release.__file__).with_name("sign-release.sh"),
+                                     "sign", root, root / release.BINARY_ARCHIVE],
+                                    env=env, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("unbound variable", result.stderr)
+            calls = (root / "calls").read_text().splitlines()
+            self.assertIn("find-identity 5", calls)
+            self.assertEqual(calls[-2:], ["list-keychains 4", "delete-keychain 2"])
+            self.assertEqual(list(temporary.iterdir()), [])

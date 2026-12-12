@@ -45,17 +45,25 @@ test -d "$host"
 : "${NOTARY_API_KEY_ID:?Set NOTARY_API_KEY_ID}"
 : "${NOTARY_API_ISSUER_ID:?Set NOTARY_API_ISSUER_ID}"
 
+keychains="$(security list-keychains -d user)"
+# Bash 3.2 with nounset cannot expand an empty array. Keep the command in it.
+set_search_list=(security list-keychains -d user -s)
+while IFS= read -r line; do
+  if [[ "$line" =~ \"(.*)\" ]]; then set_search_list+=("${BASH_REMATCH[1]}"); fi
+done <<< "$keychains"
+
 umask 077
 credentials="$(mktemp -d)"
 keychain="$credentials/signing.keychain-db"
-previous_keychains=()
-while IFS= read -r line; do
-  [[ "$line" =~ \"(.*)\" ]] && previous_keychains+=("${BASH_REMATCH[1]}")
-done < <(security list-keychains -d user)
 cleanup() {
-  security list-keychains -d user -s "${previous_keychains[@]}" || true
-  security delete-keychain "$keychain" || true
-  rm -rf "$credentials"
+  local status=$?
+  trap - EXIT
+  if [[ -e "$keychain" ]]; then
+    "${set_search_list[@]}" || status=1
+    security delete-keychain "$keychain" || status=1
+  fi
+  rm -rf "$credentials" || status=1
+  exit "$status"
 }
 trap cleanup EXIT
 
@@ -70,7 +78,7 @@ security import "$credentials/identity.p12" -k "$keychain" -f pkcs12 -x -P "$DEV
 unset DEVELOPER_ID_P12_PASSWORD
 rm "$credentials/identity.p12"
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
-security list-keychains -d user -s "$keychain" "${previous_keychains[@]}"
+"${set_search_list[@]}" "$keychain"
 identity="$(security find-identity -v -p codesigning "$keychain" |
   awk -v team="($APPLE_TEAM_ID)" 'index($0, "Developer ID Application: ") && index($0, team) {print $2; count++} END {if (count != 1) exit 1}')"
 
