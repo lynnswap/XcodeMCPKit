@@ -18,7 +18,7 @@ class TaggedPublicationTests(unittest.TestCase):
             path.write_text(path.name)
         self.tag = "v1.2.3"
         self.sha = "a" * 40
-        self.release = dict(id=42, tag_name=self.tag, target_commitish=self.sha,
+        self.release = dict(id=42, name=self.tag, tag_name=self.tag, target_commitish=self.sha,
                             prerelease=False, draft=True, assets=[], html_url="release-url",
                             body=f"<!-- XcodeMCPKit release run 123 at {self.sha} -->\n\nGenerated notes")
         self.github = Mock()
@@ -40,14 +40,14 @@ class TaggedPublicationTests(unittest.TestCase):
         self.assertEqual(self.github.api.call_args_list[0].args[0:2], ("releases", "POST"))
         self.assertTrue(self.github.api.call_args_list[0].args[2]["draft"])
         self.github.upload.assert_called_once_with(self.tag, self.paths)
-        self.github.api.assert_called_with("releases/42", "PATCH", {"draft": False, "make_latest": "legacy"})
+        self.assertEqual(self.github.api.call_args.args[2]["make_latest"], "legacy")
 
     def test_prerelease_does_not_replace_latest(self):
         self.tag = "v1.2.3-rc.1"
         self.release.update(tag_name=self.tag, prerelease=True, assets=[self.asset(path) for path in self.paths])
         self.github.api.side_effect = [self.release, dict(self.release, draft=False)]
         self.publish()
-        self.github.api.assert_called_with("releases/42", "PATCH", {"draft": False, "make_latest": "false"})
+        self.assertEqual(self.github.api.call_args.args[2]["make_latest"], "false")
 
     def test_retries_incomplete_upload_on_existing_draft(self):
         uploaded = [self.asset(path) for path in self.paths]
@@ -56,7 +56,7 @@ class TaggedPublicationTests(unittest.TestCase):
         self.github.api.side_effect = [complete, dict(complete, draft=False)]
         self.publish()
         self.github.upload.assert_called_once_with(self.tag, self.paths[1:])
-        self.github.api.assert_called_with("releases/42", "PATCH", {"draft": False, "make_latest": "legacy"})
+        self.assertEqual(self.github.api.call_args.args[2]["make_latest"], "legacy")
 
     def test_already_published_release_is_verified_without_writes(self):
         self.release.update(draft=False, assets=[self.asset(path) for path in self.paths])

@@ -35,6 +35,7 @@ class FakeGitHub:
         self.calls = []
         self.dispatch_error = False
         self.publish_error = False
+        self.before_publish = None
         self.older_page = False
         self.upload_error = False
         self.after_upload = None
@@ -64,7 +65,7 @@ class FakeGitHub:
                 return [draft(id=i, tag_name=f"old-{i}") for i in range(100)]
             return [copy.deepcopy(self.release)] if self.release else []
         if path == "releases" and method == "POST":
-            self.release = dict(data, id=42, assets=[], html_url="https://github.com/example/project/releases/42")
+            self.release = dict(data, id=42, name=data["tag_name"], assets=[], html_url="https://github.com/example/project/releases/42")
             return copy.deepcopy(self.release)
         if path == "actions/workflows/update-formula.yml/dispatches":
             if self.dispatch_error:
@@ -74,6 +75,8 @@ class FakeGitHub:
             if method == "PATCH":
                 if self.publish_error:
                     raise release.APIError(503, "Publication failed")
+                if self.before_publish:
+                    self.before_publish(self)
                 self.release.update({key: value for key, value in data.items() if key != "make_latest"})
             return copy.deepcopy(self.release)
         raise AssertionError((path, method, data))
@@ -168,6 +171,18 @@ class ReleaseTests(unittest.TestCase):
         release.verify(github, 42, SHA, release.fingerprint(draft()))
         self.assertEqual(github.writes, [])
         self.assertTrue(github.release["draft"])
+
+    def test_publish_writes_verified_fields_even_if_the_draft_changes_after_verification(self):
+        github = FakeGitHub()
+        github.tag = SHA
+        github.before_publish = lambda state: state.release.update(
+            name="Changed title", body="Changed notes", tag_name="v9.9.9",
+            target_commitish=OTHER, prerelease=True)
+        self.publish(github)
+        self.assertEqual(release.publication_fields(github.release), dict(
+            name="v0.1.0", body=f"<!-- XcodeMCPKit release run 123 at {SHA} -->",
+            tag_name="v0.1.0", target_commitish=SHA, prerelease=False))
+        self.assertFalse(github.release["draft"])
 
     def test_changed_uploads_stop_publication(self):
         def corrupt(state):

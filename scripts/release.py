@@ -171,7 +171,7 @@ def publish_tagged(github, tag, sha, run_id, paths):
         require_tag()
         if release["draft"]:
             release = github.api(release_path, "PATCH", dict(
-                draft=False, make_latest="false" if prerelease else "legacy"))
+                publication_fields(release), draft=False, make_latest="false" if prerelease else "legacy"))
     check_release(release)
     if release["draft"] or missing_assets(release):
         raise ReleaseError(f"Release {tag} is not fully published.")
