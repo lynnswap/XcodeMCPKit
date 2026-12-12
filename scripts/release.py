@@ -158,22 +158,23 @@ def publish_tagged(github, tag, sha, run_id, paths):
                                  body=marker, draft=True, prerelease=prerelease,
                                  generate_release_notes=True))
     check_release(release)
+    verified = publication_fields(release)
     pending = missing_assets(release)
     if release["draft"]:
         if pending:
             github.upload(tag, pending)
         release_path = f"releases/{release['id']}"
         release = github.api(release_path)
-        check_release(release)
+        if publication_fields(release) != verified:
+            raise ReleaseError(f"Release {tag} changed during upload.")
         pending = missing_assets(release)
         if pending:
             raise ReleaseError(f"Release {tag} is missing verified assets.")
         require_tag()
         if release["draft"]:
             release = github.api(release_path, "PATCH", dict(
-                publication_fields(release), draft=False, make_latest="false" if prerelease else "legacy"))
-    check_release(release)
-    if release["draft"] or missing_assets(release):
+                verified, draft=False, make_latest="false" if prerelease else "legacy"))
+    if release["draft"] or publication_fields(release) != verified or missing_assets(release):
         raise ReleaseError(f"Release {tag} is not fully published.")
     print(f"Published: {release['html_url']}")
 

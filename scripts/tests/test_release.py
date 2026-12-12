@@ -193,7 +193,10 @@ class ReleaseTests(unittest.TestCase):
             state.release["assets"].append(dict(name="unknown.zip"))
         def notes(state):
             state.release["body"] = "Unapproved notes"
-        for mutation in (corrupt, missing, extra, notes):
+        def edited(state):
+            state.release["name"] = "Changed title"
+            state.release["body"] += "\nChanged notes"
+        for mutation in (corrupt, missing, extra, notes, edited):
             with self.subTest(mutation=mutation.__name__):
                 github = FakeGitHub()
                 github.tag = SHA

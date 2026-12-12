@@ -159,11 +159,14 @@ async def verify(prefix, version, fixture_source):
                 if native.returncode:
                     raise RuntimeError(f"Native helper exited with {native.returncode}")
                 server_process = await launch(server, "--host", "127.0.0.1", "--port", "0")
-                async with asyncio.timeout(60):
+
+                async def wait_for_discovery():
                     while not discovery.exists():
                         if server_process.returncode is not None:
                             raise RuntimeError(f"Server exited with {server_process.returncode}")
                         await asyncio.sleep(0.05)
+
+                await asyncio.wait_for(wait_for_discovery(), timeout=60)
                 endpoint = json.loads(discovery.read_text())["url"]
                 await exercise(http_client(endpoint), fixture)
             except BaseException:
@@ -176,7 +179,7 @@ async def verify(prefix, version, fixture_source):
                         os.killpg(process.pid, signal.SIGTERM)
                         try:
                             await asyncio.wait_for(process.wait(), timeout=15)
-                        except TimeoutError:
+                        except asyncio.TimeoutError:
                             os.killpg(process.pid, signal.SIGKILL)
                             await process.wait()
     print("Installed CLI version, native signature, early disconnect, direct MCP, and server MCP passed.")
