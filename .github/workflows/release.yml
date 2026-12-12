@@ -14,7 +14,7 @@ concurrency:
 
 env:
   VERSION: ${{ github.ref_name }}
-  BINARY_ASSET: xcode-mcpkit-${{ github.ref_name }}-macOS-arm64.zip
+  BINARY_ASSET: xcode-mcpkit-darwin-arm64.tar.gz
 
 jobs:
   prepare:
@@ -60,29 +60,18 @@ jobs:
         run: |
           xcodebuild -version
           scripts/build-release.sh --version "$VERSION" --dist-root "$RUNNER_TEMP/dist"
-          mkdir -p xcode-mcpkit/bin release
+          mkdir -p xcode-mcpkit/bin
           mv "$RUNNER_TEMP/dist/arm64/bin" xcode-mcpkit/libexec
           ln -s ../libexec/xcode-mcp-server xcode-mcpkit/bin/xcode-mcp-server
           ditto -c -k --keepParent xcode-mcpkit unsigned.zip
-      - name: Prepare source and Formula
-        env:
-          TAG_COMMIT: ${{ needs.prepare.outputs.commit }}
-        run: |
-          curl --fail --location --retry 3 \
-            "https://github.com/$GITHUB_REPOSITORY/archive/refs/tags/$VERSION.tar.gz" \
-            --output "$RUNNER_TEMP/source.tar.gz"
-          python3 scripts/package_release.py create --source-root . --commit "$TAG_COMMIT" \
-            --version "$VERSION" --repo "$GITHUB_REPOSITORY" --output-dir release \
-            --source-archive "$RUNNER_TEMP/source.tar.gz"
-          python3 scripts/package_release.py verify --version "$VERSION" --release-dir release
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         id: package
         with:
           name: release-inputs-${{ github.run_attempt }}
-          path: |
-            unsigned.zip
-            release/
+          path: unsigned.zip
           if-no-files-found: error
+          retention-days: 35
+          compression-level: 0
 
   sign:
     name: Sign and notarize release archive
@@ -111,20 +100,21 @@ jobs:
         run: |
           ditto -x -k unsigned.zip "$RUNNER_TEMP"
           scripts/sign-release.sh sign "$RUNNER_TEMP/xcode-mcpkit" "$PWD/$BINARY_ASSET"
-          shasum -a 256 "$BINARY_ASSET" > macOS-arm64-SHA256SUMS.txt
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         id: signed
         with:
           name: signed-macos-arm64-${{ github.run_attempt }}
-          path: |
-            ${{ env.BINARY_ASSET }}
-            macOS-arm64-SHA256SUMS.txt
+          path: ${{ env.BINARY_ASSET }}
           if-no-files-found: error
+          retention-days: 35
+          compression-level: 0
 
-  verify:
-    name: Verify the signed release archive
-    needs: sign
-    runs-on: xcode-27
+  assets:
+    name: Prepare the release and Homebrew Formula
+    needs: [prepare, sign]
+    runs-on: ubuntu-24.04
+    outputs:
+      artifact_id: ${{ steps.assets.outputs.artifact-id }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -134,19 +124,63 @@ jobs:
         with:
           artifact-ids: ${{ needs.sign.outputs.artifact_id }}
           digest-mismatch: error
-      - name: Verify the extracted distribution and exercise MCP
+      - name: Prepare source and Formula
+        env:
+          TAG_COMMIT: ${{ needs.prepare.outputs.commit }}
+        run: |
+          curl --fail --location --retry 3 \
+            "https://github.com/$GITHUB_REPOSITORY/archive/refs/tags/$VERSION.tar.gz" \
+            --output "$RUNNER_TEMP/source.tar.gz"
+          python3 scripts/package_release.py create --source-root . --commit "$TAG_COMMIT" \
+            --version "$VERSION" --repo "$GITHUB_REPOSITORY" --output-dir release \
+            --binary-archive "$BINARY_ASSET" --source-archive "$RUNNER_TEMP/source.tar.gz"
+          python3 scripts/package_release.py verify --version "$VERSION" --release-dir release
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        id: assets
+        with:
+          name: release-assets-${{ github.run_attempt }}
+          path: release/*
+          if-no-files-found: error
+          retention-days: 35
+          compression-level: 0
+
+  verify:
+    name: Verify the signed release archive
+    needs: [prepare, assets]
+    runs-on: xcode-27
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ needs.assets.outputs.artifact_id }}
+          path: release
+          digest-mismatch: error
+      - name: Verify the extracted distribution
         env:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
         run: |
-          shasum -a 256 -c macOS-arm64-SHA256SUMS.txt
-          ditto -x -k "$BINARY_ASSET" "$RUNNER_TEMP"
-          scripts/sign-release.sh verify "$RUNNER_TEMP/xcode-mcpkit"
-          python3 scripts/smoke-homebrew.py --prefix "$RUNNER_TEMP/xcode-mcpkit" \
-            --version "$VERSION" --fixture Fixtures/ProxyToolVerifierFixture
+          python3 scripts/package_release.py verify --version "$VERSION" --release-dir release
+          mkdir "$RUNNER_TEMP/distribution"
+          tar -xzf "release/$BINARY_ASSET" -C "$RUNNER_TEMP/distribution"
+          scripts/sign-release.sh verify "$RUNNER_TEMP/distribution"
+      - uses: jdx/mise-action@2d8d4cafcbd33be2ea37d2b6f5ad595363d1f1ca # v5.1.1
+        with:
+          version: 2026.10.3
+          sha256: 0999bd4943523ccdbd149b5ad4080281536801b3f6406ac4495699bd0310969c
+          install: false
+          cache: false
+      - name: Install through mise and exercise MCP
+        run: python3 scripts/test-mise.py release --version "$VERSION"
+      - name: Check the prerelease Formula in an isolated tap
+        if: needs.prepare.outputs.prerelease == 'true'
+        run: scripts/test-homebrew.sh release
 
   publish:
     name: Publish GitHub Release
-    needs: [prepare, package, sign, verify]
+    needs: [prepare, assets, verify]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -156,26 +190,21 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          artifact-ids: ${{ needs.package.outputs.artifact_id }}
-          digest-mismatch: error
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          artifact-ids: ${{ needs.sign.outputs.artifact_id }}
+          artifact-ids: ${{ needs.assets.outputs.artifact_id }}
+          path: release
           digest-mismatch: error
       - name: Publish verified assets
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_COMMIT: ${{ needs.prepare.outputs.commit }}
         run: |
-          sha256sum --check macOS-arm64-SHA256SUMS.txt
-          (cd release && sha256sum --check SHA256SUMS.txt)
           python3 scripts/release.py publish-tagged --repo "$GITHUB_REPOSITORY" \
             --version "$VERSION" --target "$TAG_COMMIT" --run-id "$GITHUB_RUN_ID" \
-            "$BINARY_ASSET" macOS-arm64-SHA256SUMS.txt release/*
+            --release-dir release
 
   homebrew:
     name: Request Homebrew update after publication
-    needs: [prepare, package, publish]
+    needs: [prepare, assets, publish]
     if: needs.prepare.outputs.prerelease == 'false'
     runs-on: ubuntu-24.04
     environment: release-publish
@@ -185,7 +214,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          artifact-ids: ${{ needs.package.outputs.artifact_id }}
+          artifact-ids: ${{ needs.assets.outputs.artifact_id }}
+          path: release
           digest-mismatch: error
       - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         id: tap-token

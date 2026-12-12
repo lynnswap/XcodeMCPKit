@@ -31,29 +31,21 @@ brew tap-new xcodemcpkit/verification
 trap cleanup EXIT
 tap_root="$(brew --repository xcodemcpkit/verification)"
 cp "$release_dir/xcode-mcpkit.rb" "$tap_root/Formula/xcode-mcpkit.rb"
-source_archive="$(find "$release_dir" -maxdepth 1 -name 'xcode-mcpkit-*.tar.gz' -print)"
-expected_version="$(basename "$source_archive" .tar.gz)"
-expected_version="v${expected_version#xcode-mcpkit-}"
+binary_archive="$release_dir/xcode-mcpkit-darwin-arm64.tar.gz"
+if [[ "$trusted_before" == false ]]; then
+  brew trust --formula "$formula"
+  added_trust=true
+fi
 cache="$(brew --cache --build-from-source "$formula")"
 mkdir -p "$(dirname "$cache")"
-cp "$source_archive" "$cache"
-if [[ "$trusted_before" == false ]]; then added_trust=true; fi
-brew trust --formula "$formula"
+cp "$binary_archive" "$cache"
 brew install --build-bottle "$formula"
 cd "$work"
 brew bottle --json --root-url=https://example.invalid/xcodemcpkit-verification "$formula"
 brew bottle --merge --write --no-commit "$work/"*.bottle.json
 bottle_cache="$(brew --cache --force-bottle "$formula")"
 cp "$work/"*.bottle.tar.gz "$bottle_cache"
-verify_installation() {
-  local prefix python
-  brew test "$formula"
-  prefix="$(brew --prefix "$formula")"
-  python="$(brew --prefix python@3.14)/bin/python3.14"
-  "$python" "$prefix/share/xcode-mcpkit/smoke-homebrew.py" \
-    --prefix "$prefix" --version "$expected_version"
-}
-verify_installation
+brew test "$formula"
 brew uninstall "$formula"
 brew install --force-bottle "$formula"
 brew info --json=v2 "$formula" | python3 -c '
@@ -61,4 +53,4 @@ import json, sys
 if not json.load(sys.stdin)["formulae"][0]["installed"][0]["poured_from_bottle"]:
     sys.exit("Verification expected a bottle installation.")
 '
-verify_installation
+brew test "$formula"

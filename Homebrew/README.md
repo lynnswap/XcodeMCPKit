@@ -1,53 +1,47 @@
-# Homebrew distribution
+# Release and distribution
 
-`lynnswap/tap/xcode-mcpkit` installs the server commands and
-`XcodeMCPNativeHost.app` together in `libexec`. Only the commands are linked into
-Homebrew's `bin`. A Swift client can discover the helper through the server link
-on `PATH`, or supply its bundle explicitly.
-
-The Formula builds versioned source with the checked-in `Package.resolved`.
-`scripts/build-release.sh` stages the commands and calls
-`scripts/build-native-host.sh`, which owns the native bundle's Info.plist,
-public loader entitlement, and ad-hoc build signature. Swift compatibility libraries are
-collected with `swift-stdlib-tool` and located relative to the executables.
-Apple's private frameworks are loaded from the user's selected Xcode installation.
-
-The tap builds Apple Silicon bottles on the GitHub-hosted `xcode-27` image and
-registers them as `arm64_tahoe` for macOS 26 and later. The bottle receipt retains
-the actual build environment. Before publication, the tap verifies ordinary
-bottle installation, CLI startup, and signing on macOS 26 and the Xcode 27 runner.
-Native and server MCP integration tests run on the Xcode 27 runner. The source
-release also verifies the public bottle on that image without forcing selection.
-A host without a matching bottle can build from source with Xcode 27. The
-package's macOS 15.4 deployment target is separate from bottle availability.
+Homebrew and [mise](../README.md#install-with-mise) use the same signed
+Apple silicon archive, `xcode-mcpkit-darwin-arm64.tar.gz`. The server, Swift
+runtime libraries and `XcodeMCPNativeHost.app` stay together under `libexec`.
+The link in `bin` exposes only `xcode-mcp-server`. Xcode supplies the private
+frameworks at runtime.
 
 ## Publish a tagged release
 
-After the target commit reaches the default branch, tag the reviewed commit and
-push the tag:
+[Configure signing](#set-up-xcodemcpkit-release-signing) before the first
+release. After the reviewed commit reaches the default branch, push its tag.
 
 ```sh
 git tag vX.Y.Z FULL_COMMIT_SHA
 git push origin refs/tags/vX.Y.Z
 ```
 
-The Release workflow tests the tagged commit, builds the arm64 macOS CLI and
-native host, and prepares the source archive and Formula. Approve the
-`release-signing` deployment after checking the tag and commit in the run.
-That job signs the distribution with Developer ID Application, submits the
-archive for Apple notarization, and staples the ticket to the native host app.
-A separate job verifies signatures and the ticket from the extracted ZIP, then
-runs an MCP smoke test. After verification passes, the workflow publishes the
-GitHub Release with generated notes, the signed ZIP, and checksums. Tags such
-as `v1.0.0-rc.1` publish as prereleases and skip stable tap dispatch.
+1. The Release workflow checks ancestry, runs the package and process tests
+   and builds the server and native host from the tagged commit.
+2. Review the tag and commit before approving `release-signing`. The job signs
+   the binaries with Developer ID Application, submits a ZIP to Apple, staples
+   the ticket to the helper and packs the signed files into the release archive.
+3. A separate job checks the signatures and ticket. It serves the candidate
+   on loopback for mise to lock and install, then exercises the installed
+   helper and HTTP server against a disposable Xcode project.
+4. The workflow publishes the verified archive, source, Formula, checksums
+   and generated notes. Prereleases such as `v1.0.0-rc.1` also test the Formula
+   in an isolated tap. They omit `install.sh` and leave the stable tap and
+   GitHub Latest unchanged.
 
-After publication, the stable release workflow requests a Formula update in
-`lynnswap/homebrew-tap`. The tap builds, signs, notarizes, and checks its bottle
-using its own pipeline. A pending approval or failed tap job leaves the
-published GitHub Release available. The `install.sh` asset uses Homebrew and
-follows the tap's available version. To use the GitHub distribution directly,
-extract the macOS arm64 ZIP, keep `bin` and `libexec` together, and run
-`./xcode-mcpkit/bin/xcode-mcp-server`.
+For stable versions, approve `release-publish` to request a Formula update.
+[The tap](https://github.com/lynnswap/homebrew-tap/blob/main/CONTRIBUTING.md)
+checks both asset digests and the tagged Formula template. It packages the
+signed files into an `arm64_tahoe` bottle for macOS 26 and later. It checks
+normal bottle selection, CLI startup and signatures on macOS 26 and the
+Xcode 27 runner. On a supported machine without a matching bottle, the Formula
+installs the release archive directly.
+
+While the tap update is pending, mise can install the published archive.
+The `install.sh` migration uses the version available through Homebrew.
+If that keg still has the old server name and the standalone directory
+contains `xcode-mcp-server`, the installer leaves those files in place.
+Retry the migration when the tap offers the renamed server.
 
 ## Set up XcodeMCPKit release signing
 
@@ -83,58 +77,46 @@ The post-publication tap dispatch uses the existing `release-publish`
 environment. Allow deployment from release tags matching `v*` and keep
 `TAP_DISPATCH_APP_CLIENT_ID` and `TAP_DISPATCH_APP_PRIVATE_KEY` there. The
 GitHub App installation needs `Actions: write` on `lynnswap/homebrew-tap`.
-The tap retains its own `release-signing` environment and bottle verification.
+Keep the existing `main` deployment rule while legacy drafts still need it.
+Use the same Developer ID team as the tap's bottle verifier (`58KPFKMJJW`).
 
 ## Retry and legacy drafts
 
-Rerun failed jobs in the tagged Release workflow after resolving the failure.
-Publication resumes the draft created by the same Actions run and checks the
-SHA-256 digests of uploaded assets. If publication already finished, the
-rerun checks the published assets and succeeds.
-If only Homebrew dispatch failed, rerun that job or inspect the tap Actions
-run if the dispatch may have reached it.
+Choose **Re-run failed jobs** on the original run to reuse successful builds
+and the signed artifact. The publisher resumes its own draft, checks uploaded
+digests and uploads missing files. Rebuilding and signing again can change
+the archive digest. If publication already finished, the publisher verifies
+the assets without replacing them. Check the tap's Actions history before
+retrying a dispatch whose response was lost.
 
-Tags created before this workflow change retain the workflows from their
-tagged commits. Existing drafts can use the legacy manual
-`resume-release.yml` workflow on `main` where applicable. To use the
-tag-triggered process, create a new version tag on a commit containing this
-workflow.
+For drafts prepared by the old workflow, use `resume-release.yml` on `main`
+after the matching bottle is public. This requires the original successful
+preparation and unexpired artifacts. A new release needs a new tag on a
+commit that contains the tag workflow.
 
 ## Local verification
 
-Run the release protocol tests and workflow lint:
+Use Python 3.11 or later for the release tests.
 
 ```sh
-python3 -B -m unittest discover -s scripts/tests -v
+python3 -B -m unittest discover -s scripts/tests -p 'test_release*.py'
+python3 -B -m unittest discover -s scripts/tests -p 'test_tagged_publication.py'
+python3 -B -m unittest discover -s scripts/tests -p 'test_homebrew_cleanup.py'
 actionlint
 ```
 
-On a clean Apple Silicon Homebrew installation with Xcode 27 selected, package a
-committed revision and verify both source and bottle installation:
+Download the release assets into `release` on an Apple silicon Mac. With Xcode
+selected and mise on PATH, run the checks for that version.
 
 ```sh
-python3 scripts/package_release.py create --source-root . \
-  --commit "$(git rev-parse HEAD)" --version v0.0.0-local \
-  --repo lynnswap/XcodeMCPKit --output-dir .build/homebrew-release
-scripts/test-homebrew.sh .build/homebrew-release
+python3 scripts/package_release.py verify --version vX.Y.Z --release-dir release
+python3 scripts/test-mise.py release --version vX.Y.Z
 ```
 
-Local preparation uses a Git archive for verification only. Release CI supplies
-the downloaded canonical public archive through `--source-archive` and verifies
-its tree before generating the publishable Formula. The verification script uses
-its own tap and removes its installation afterward; it does not replace an
-existing Homebrew or standalone installation. Failed verification retains its
-temporary bottle files for diagnosis.
+On a clean Homebrew installation, run `scripts/test-homebrew.sh release` to
+install the archive, build a bottle and reinstall from it. This check refuses
+to replace an existing keg.
 
-## Release installer
-
-The release packager reads `Homebrew/installer.json` from the approved source
-commit, fetches the shared installer at that full homebrew-tap revision, verifies
-its SHA-256, and embeds it in `install.sh`. The release checksums and upload
-verification cover this asset alongside the source archive and Formula. Update
-the pin deliberately when adopting shared installer changes. The generated
-installer uses macOS Bash and downloads no additional migration code at execution
-time. Public release assets remain gated on the verified Homebrew delivery.
-
-Prereleases omit `install.sh` because the installer uses the stable tap. Their
-source archives and Formulae retain the existing isolated verification path.
+The packager embeds the shared installer from the tap revision in
+`Homebrew/installer.json` after verifying its SHA-256. Update both fields
+together when adopting changes to migration behavior.

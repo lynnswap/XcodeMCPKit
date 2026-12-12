@@ -32,7 +32,7 @@ elif args[0] == "install":
 elif args[0] == "uninstall":
     installed.unlink()
 elif args[0] == "--prefix":
-    print(root/"python" if args[1] == "python@3.14" else root/"prefix")
+    print(root/"prefix")
 elif args[0] == "bottle" and "--merge" not in args:
     pathlib.Path("xcode-mcpkit--0.0.0-local.arm64_tahoe.bottle.tar.gz").write_bytes(b"bottle")
     pathlib.Path("xcode-mcpkit--0.0.0-local.arm64_tahoe.bottle.json").write_text("{}")
@@ -54,14 +54,10 @@ class HomebrewCleanupTests(unittest.TestCase):
         brew = root/"bin/brew"
         brew.write_text(f"#!{sys.executable}\n" + BREW)
         brew.chmod(0o755)
-        python = root/"python/bin/python3.14"
-        python.parent.mkdir(parents=True)
-        python.write_text("#!/bin/sh\nexit 0\n")
-        python.chmod(0o755)
         assets = root/"release"
         assets.mkdir()
         (assets/"xcode-mcpkit.rb").write_text("fixture recipe")
-        (assets/"xcode-mcpkit-0.0.0-local.tar.gz").write_bytes(b"source")
+        (assets/"xcode-mcpkit-darwin-arm64.tar.gz").write_bytes(b"candidate")
         if existing:
             (root/"installed").touch()
         env = dict(os.environ, PATH=str(root/"bin") + os.pathsep + os.environ["PATH"],
@@ -85,6 +81,13 @@ class HomebrewCleanupTests(unittest.TestCase):
         self.assertEqual(removals, [["uninstall", "xcodemcpkit/verification/xcode-mcpkit"],
                                     ["uninstall", "--force", "xcodemcpkit/verification/xcode-mcpkit"]])
 
+    def test_formula_is_trusted_before_homebrew_reads_its_cache_path(self):
+        result, _, calls = self.run_verification(fail_setup=True)
+        self.assertEqual(result.returncode, 23)
+        commands = [call["args"][0] for call in calls if "--json=v1" not in call["args"]]
+        self.assertLess(commands.index("trust"), commands.index("--cache"))
+        self.assertIn("untrust", commands)
+
     def test_failed_build_untaps_without_removing_unrelated_packages(self):
         result, _, calls = self.run_verification(fail=True)
         self.assertEqual(result.returncode, 23)
@@ -99,9 +102,8 @@ class HomebrewCleanupTests(unittest.TestCase):
         self.assertTrue((root/"installed").exists())
         self.assertEqual(len(calls), 1)
 
-    def test_failures_preserve_preexisting_trust_and_do_not_revoke_before_granting(self):
-        for options in (dict(fail=True, trusted=True), dict(fail_setup=True, trusted=True),
-                        dict(fail_setup=True, trusted=False)):
+    def test_failures_preserve_preexisting_trust(self):
+        for options in (dict(fail=True, trusted=True), dict(fail_setup=True, trusted=True)):
             with self.subTest(options=options):
                 result, _, calls = self.run_verification(**options)
                 self.assertEqual(result.returncode, 23)

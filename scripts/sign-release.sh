@@ -29,7 +29,7 @@ if [[ $# == 2 && "$1" == verify ]]; then
   exit
 fi
 if [[ $# != 3 || "$1" != sign ]]; then
-  echo 'Usage: sign-release.sh sign PREFIX OUTPUT_ZIP | sign-release.sh verify PREFIX' >&2
+  echo 'Usage: sign-release.sh sign PREFIX OUTPUT_TAR_GZ | sign-release.sh verify PREFIX' >&2
   exit 2
 fi
 
@@ -76,7 +76,7 @@ identity="$(security find-identity -v -p codesigning "$keychain" |
 
 sign=(codesign --force --sign "$identity" --keychain "$keychain" --timestamp --options runtime)
 while IFS= read -r -d '' file; do
-  "${sign[@]}" "$file"
+  "${sign[@]}" --identifier "com.lynnswap.XcodeMCPKit.${file##*/}" "$file"
   verify_signature "$file"
 done < <(find "$payload" -type f \( -name '*.dylib' -o -name XcodeMCPPreviewRenderer -o -name xcode-mcp-server \) -print0)
 "${sign[@]}" --identifier "$host_identifier" --preserve-metadata=entitlements "$host"
@@ -93,4 +93,4 @@ if [[ "$status" != Accepted ]]; then
 fi
 xcrun stapler staple "$host"
 verify_release "$prefix"
-ditto -c -k --keepParent "$prefix" "$output"
+COPYFILE_DISABLE=1 tar -czf "$output" -C "$prefix" bin libexec

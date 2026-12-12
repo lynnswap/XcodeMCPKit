@@ -10,10 +10,14 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import package_release
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import release
+
+
+def legacy_formula(repository, digest):
+    return (f'  url "https://github.com/{repository}/archive/refs/tags/v1.2.3.tar.gz"\n'
+            f'  sha256 "{digest}"\n  license "MIT"\n')
 
 
 class FakeTap:
@@ -49,7 +53,7 @@ class HomebrewReadinessTests(unittest.TestCase):
         self.root = Path(temporary.name)
         (self.root / "xcode-mcpkit-1.2.3.tar.gz").write_bytes(b"prepared source")
         self.digest = hashlib.sha256(b"prepared source").hexdigest()
-        self.expected = package_release.render_formula("v1.2.3", "example/project", self.digest)
+        self.expected = legacy_formula("example/project", self.digest)
         (self.root / "xcode-mcpkit.rb").write_text(self.expected)
         bottle = ('\n\n  bottle do\n'
                   '    root_url "https://github.com/lynnswap/homebrew-tap/releases/download/xcode-mcpkit-1.2.3"\n'

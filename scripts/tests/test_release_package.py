@@ -48,12 +48,14 @@ class ReleasePackageTests(unittest.TestCase):
         self.git("-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "fixture")
         self.commit = self.git("rev-parse", "HEAD").strip()
         self.output = self.root / "release"
+        self.binary = self.root / packaging.BINARY_ARCHIVE
+        self.binary.write_bytes(b"tested signed binary")
 
     def git(self, *args):
         return subprocess.check_output(["git", "-C", str(self.source), *args], text=True)
 
     def package(self):
-        packaging.package(self.source, self.commit, "v1.2.3", "lynnswap/XcodeMCPKit", self.output)
+        packaging.package(self.source, self.commit, "v1.2.3", "lynnswap/XcodeMCPKit", self.output, self.binary)
 
     def test_packages_approved_commit_instead_of_current_files(self):
         (self.source / "Package.swift").write_text("unapproved edit")
@@ -65,8 +67,9 @@ class ReleasePackageTests(unittest.TestCase):
             self.assertIn("xcode-mcpkit-1.2.3/Package.resolved", source.getnames())
             self.assertFalse(any("/.git/" in name for name in source.getnames()))
         formula = (self.output / "xcode-mcpkit.rb").read_text()
-        self.assertIn("/archive/refs/tags/v1.2.3.tar.gz", formula)
-        self.assertIn(packaging.sha256(archive), formula)
+        self.assertIn("/releases/download/v1.2.3/xcode-mcpkit-darwin-arm64.tar.gz", formula)
+        self.assertEqual((self.output / packaging.BINARY_ARCHIVE).read_bytes(), self.binary.read_bytes())
+        self.assertIn(packaging.sha256(self.binary), formula)
         first = archive.read_bytes()
         self.package()
         self.assertEqual(archive.read_bytes(), first)
@@ -82,10 +85,10 @@ class ReleasePackageTests(unittest.TestCase):
     def test_public_archive_bytes_are_preserved_after_verifying_the_approved_tree(self):
         source = self.public_archive()
         packaging.package(self.source, self.commit, "v1.2.3", "lynnswap/XcodeMCPKit",
-                          self.output, source)
+                          self.output, self.binary, source)
         archive = self.output / packaging.asset_names("v1.2.3")[0]
         self.assertEqual(archive.read_bytes(), source.read_bytes())
-        self.assertIn(packaging.sha256(source), (self.output / "xcode-mcpkit.rb").read_text())
+        self.assertIn(packaging.sha256(source), (self.output / "SHA256SUMS.txt").read_text())
         packaging.verify(self.output, "v1.2.3")
 
     def test_public_archive_with_changed_files_modes_or_symlinks_is_rejected(self):
@@ -111,7 +114,7 @@ class ReleasePackageTests(unittest.TestCase):
                 source.write_bytes(gzip.compress(changed.getvalue()))
                 with self.assertRaisesRegex(ValueError, "differs from the approved"):
                     packaging.package(self.source, self.commit, "v1.2.3", "lynnswap/XcodeMCPKit",
-                                      self.output, source)
+                                      self.output, self.binary, source)
                 self.assertFalse((self.output / "xcode-mcpkit.rb").exists())
 
     def test_source_archive_cannot_use_an_extraction_parent_as_its_root(self):
@@ -166,7 +169,7 @@ class ReleasePackageTests(unittest.TestCase):
         self.assertFalse((self.output / "SHA256SUMS.txt").exists())
 
     def test_prerelease_does_not_offer_a_stable_tap_installer(self):
-        packaging.package(self.source, self.commit, "v1.2.3-rc.1", "example/core", self.output)
+        packaging.package(self.source, self.commit, "v1.2.3-rc.1", "example/core", self.output, self.binary)
         packaging.verify(self.output, "v1.2.3-rc.1")
         self.assertNotIn("install.sh", packaging.asset_names("v1.2.3-rc.1"))
         self.assertFalse((self.output / "install.sh").exists())

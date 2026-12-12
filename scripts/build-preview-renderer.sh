@@ -59,8 +59,8 @@ DEVELOPER_DIR="$developer_dir" "$swift_executable" build -c "$configuration" --d
 bin_path="$(DEVELOPER_DIR="$developer_dir" "$swift_executable" build -c "$configuration" \
   --scratch-path "$scratch_path" --triple "$triple" --sdk "$sdk" --show-bin-path "${swift_flags[@]}")"
 # Swift Build reports the base Products directory for the Catalyst SDK variant.
-if [[ "$platform" == maccatalyst && -d "$(dirname "$bin_path")/$configuration-maccatalyst" ]]; then
-  bin_path="$(dirname "$bin_path")/$configuration-maccatalyst"
+if [[ "$platform" == maccatalyst && -d "$bin_path-maccatalyst" ]]; then
+  bin_path="$bin_path-maccatalyst"
 fi
 mkdir -p "$output/Frameworks"
 archive="$output/libXcodeMCPPreviewRenderer.a"

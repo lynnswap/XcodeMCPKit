@@ -9,10 +9,9 @@ import zipfile
 from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import package_release
 import release
 import release_sync as sync
-from test_release_homebrew_ready import FakeTap
+from test_release_homebrew_ready import FakeTap, legacy_formula
 
 
 def archive(files):
@@ -40,7 +39,7 @@ class FakeCore:
         self.previous_jobs = []
         self.calls = []
         digest = hashlib.sha256(b"prepared source").hexdigest()
-        self.formula = package_release.render_formula("v1.2.3", self.repository, digest)
+        self.formula = legacy_formula(self.repository, digest)
         sums = (f"{digest}  xcode-mcpkit-1.2.3.tar.gz\n"
                 f"{hashlib.sha256(self.formula.encode()).hexdigest()}  xcode-mcpkit.rb\n")
         sums += f"{hashlib.sha256(b'installer').hexdigest()}  install.sh\n"

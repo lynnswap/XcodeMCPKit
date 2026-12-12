@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import shlex
+import shutil
 import urllib.request
 from pathlib import Path
 import re
@@ -15,15 +16,19 @@ import sys
 import tarfile
 
 
+BINARY_ARCHIVE = "xcode-mcpkit-darwin-arm64.tar.gz"
+
+
 def is_prerelease(tag):
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?", tag):
         raise ValueError("Release tag must look like v1.2.3 or v1.2.3-beta.1.")
     return "-" in tag
 
 
-def asset_names(tag):
+def asset_names(tag, *, legacy=False):
     is_prerelease(tag)
     return (f"xcode-mcpkit-{tag.removeprefix('v')}.tar.gz", "xcode-mcpkit.rb",
+            *(() if legacy else (BINARY_ARCHIVE,)),
             *(("install.sh",) if "-" not in tag else ()), "SHA256SUMS.txt")
 
 
@@ -31,14 +36,14 @@ def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def render_formula(tag, repository, source_digest, template=None):
+def render_formula(tag, repository, binary_digest, template=None):
     if template is None:
         template = (Path(__file__).resolve().parent.parent / "Homebrew/xcode-mcpkit.rb.in").read_text()
     version = tag.removeprefix("v")
     explicit_version = "" if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) else f'  version "{version}"\n'
     return (template.replace("__EXPLICIT_VERSION__\n", explicit_version)
             .replace("__VERSION__", version)
-            .replace("__REPOSITORY__", repository).replace("__SHA256__", source_digest))
+            .replace("__REPOSITORY__", repository).replace("__SHA256__", binary_digest))
 
 
 def render_installer(source, commit):
@@ -76,7 +81,7 @@ def archive_contents(data):
         return sorted(contents)
 
 
-def package(source, commit, tag, repository, output, source_archive=None):
+def package(source, commit, tag, repository, output, binary_archive, source_archive=None):
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("Use the full lowercase 40-character source commit SHA.")
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repository):
@@ -97,10 +102,12 @@ def package(source, commit, tag, repository, output, source_archive=None):
         if archive_contents(data) != archive_contents(source_tar):
             raise ValueError("Public source archive differs from the approved Git commit.")
     archive.write_bytes(data)
+    binary = output / BINARY_ARCHIVE
+    shutil.copyfile(binary_archive, binary)
     template = subprocess.check_output([
         "git", "-C", str(source), "show", f"{commit}:Homebrew/xcode-mcpkit.rb.in",
     ], text=True)
-    (output / formula_name).write_text(render_formula(tag, repository, sha256(archive), template))
+    (output / formula_name).write_text(render_formula(tag, repository, sha256(binary), template))
     if "install.sh" in names:
         (output / "install.sh").write_text(render_installer(source, commit))
         (output / "install.sh").chmod(0o755)
@@ -109,8 +116,8 @@ def package(source, commit, tag, repository, output, source_archive=None):
     ))
 
 
-def verify(directory, tag, checksums_digest=None):
-    names = asset_names(tag)
+def verify(directory, tag, checksums_digest=None, *, legacy=False):
+    names = asset_names(tag, legacy=legacy)
     checksums_name = names[-1]
     checksums = directory / checksums_name
     if checksums_digest is not None and sha256(checksums) != checksums_digest:
@@ -136,6 +143,7 @@ def main():
     create.add_argument("--commit", required=True)
     create.add_argument("--repo", required=True)
     create.add_argument("--output-dir", type=Path, required=True)
+    create.add_argument("--binary-archive", required=True, type=Path)
     create.add_argument("--source-archive", type=Path,
                         help="Use the public tag archive after verifying its approved Git contents")
     check = commands.add_parser("verify")

@@ -292,9 +292,10 @@ and initial ABI binding can precede the rendering timeout.
 
 ### Packaging and signing
 
-`scripts/build-native-host.sh` owns app assembly, Info.plist, entitlement, and
-signing for source, Homebrew, and release builds. Launch the packaged executable;
-the bare SwiftPM binary lacks its required bundle. The app retains the native
+`scripts/build-native-host.sh` assembles the app, writes Info.plist and applies
+the loader entitlement and ad hoc signature. `scripts/sign-release.sh` signs
+the release with Developer ID and preserves the entitlement. Launch the packaged
+executable because the bare SwiftPM binary lacks its required bundle. The app retains the native
 headless role identifier and uses its own code-signing identity. These identifiers
 do not grant Apple privileges.
 
@@ -364,11 +365,12 @@ discovery file for tests. Match verification claims to the operations actually r
 
 ## Release
 
-[Release and Homebrew distribution](../Homebrew/README.md) documents the tag
-trigger, Developer ID signing environment, and validation. GitHub Release
-publication depends on verification of the notarized macOS archive. The stable
-Homebrew update starts after publication. Both distributions keep the signed
-helper beside the server binary. Release orchestration tests use:
+[Release and distribution](../Homebrew/README.md) covers tag creation, signing
+and recovery. The release workflow installs the notarized archive through mise
+and runs MCP integration checks before publication. Homebrew bottles the same
+archive and verifies installation and signatures in the tap.
+
+Run the release orchestration tests with
 
 ```sh
 python3 -B -m unittest discover -s scripts/tests -v

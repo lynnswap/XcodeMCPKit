@@ -91,12 +91,12 @@ def prepared_candidate(github, draft, run):
     source_artifacts = [item for item in artifacts if item["id"] == receipt["source_artifact_id"]]
     if len(source_artifacts) != 1:
         raise release.ReleaseError("The receipt's prepared source artifact does not belong to this run.")
-    files = artifact_files(github, source_artifacts[0], package_release.asset_names(draft["tag_name"]))
+    files = artifact_files(github, source_artifacts[0], package_release.asset_names(draft["tag_name"], legacy=True))
     with tempfile.TemporaryDirectory(prefix="xcode-mcpkit-delivery-") as directory:
         root = Path(directory)
         for name, data in files.items():
             (root / name).write_bytes(data)
-        package_release.verify(root, draft["tag_name"], receipt["checksums_sha256"])
+        package_release.verify(root, draft["tag_name"], receipt["checksums_sha256"], legacy=True)
         evidence = release.verify_homebrew_ready(release.GitHub(release.HOMEBREW_TAP), draft["tag_name"], root)
     return dict(run_id=run["id"], run_attempt=run["run_attempt"], job_id=probe["id"],
                 release_id=draft["id"], version=draft["tag_name"], delivery=evidence), None
