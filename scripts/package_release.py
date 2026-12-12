@@ -156,7 +156,7 @@ def main():
         is_prerelease(args.version)
         if args.command == "create":
             package(args.source_root, args.commit, args.version, args.repo, args.output_dir,
-                    args.source_archive)
+                    binary_archive=args.binary_archive, source_archive=args.source_archive)
         else:
             verify(args.release_dir, args.version, args.checksums_sha256)
     except (OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as error:

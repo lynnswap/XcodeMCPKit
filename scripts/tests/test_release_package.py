@@ -84,8 +84,12 @@ class ReleasePackageTests(unittest.TestCase):
 
     def test_public_archive_bytes_are_preserved_after_verifying_the_approved_tree(self):
         source = self.public_archive()
-        packaging.package(self.source, self.commit, "v1.2.3", "lynnswap/XcodeMCPKit",
-                          self.output, self.binary, source)
+        args = ["package_release", "create", "--source-root", str(self.source), "--commit", self.commit,
+                "--version", "v1.2.3", "--repo", "lynnswap/XcodeMCPKit", "--output-dir", str(self.output),
+                "--binary-archive", str(self.binary), "--source-archive", str(source)]
+        with patch("sys.argv", args):
+            self.assertEqual(packaging.main(), 0)
+        self.assertEqual((self.output / packaging.BINARY_ARCHIVE).read_bytes(), self.binary.read_bytes())
         archive = self.output / packaging.asset_names("v1.2.3")[0]
         self.assertEqual(archive.read_bytes(), source.read_bytes())
         self.assertIn(packaging.sha256(source), (self.output / "SHA256SUMS.txt").read_text())
