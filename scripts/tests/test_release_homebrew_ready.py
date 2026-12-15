@@ -57,7 +57,7 @@ class HomebrewReadinessTests(unittest.TestCase):
         self.expected = legacy_formula("example/project", self.digest)
         (self.root / "xcode-mcpkit.rb").write_text(self.expected)
         bottle = ('\n\n  bottle do\n'
-                  '    root_url "https://github.com/lynnswap/homebrew-tap/releases/download/xcode-mcpkit-1.2.3"\n'
+                  '    root_url "https://github.com/lynns-lab/homebrew-tap/releases/download/xcode-mcpkit-1.2.3"\n'
                   f'    sha256 cellar: :any_skip_relocation, arm64_tahoe: "{"b" * 64}"\n'
                   '  end')
         self.formula = self.expected.replace('  license "MIT"', '  license "MIT"' + bottle)
@@ -76,6 +76,19 @@ class HomebrewReadinessTests(unittest.TestCase):
             ("commits/main", "GET"),
             (f"contents/Formula/xcode-mcpkit.rb?ref={self.tap.sha}", "GET"),
             ("releases/tags/xcode-mcpkit-1.2.3", "GET")])
+
+    def test_pre_transfer_formula_uses_the_transferred_tap_asset(self):
+        self.tap.formula = self.formula.replace("lynns-lab/homebrew-tap", "lynnswap/homebrew-tap")
+        self.assertEqual(self.ready()["bottle_url"], self.tap.published["assets"][0]["browser_download_url"])
+        self.tap.published["assets"][0]["digest"] = "sha256:" + "0" * 64
+        with self.assertRaisesRegex(release.ReleaseError, "SHA-256"):
+            self.ready()
+
+    def test_new_release_waits_for_the_first_tap_update_after_transfer(self):
+        (self.root / "xcode-mcpkit.rb").write_text(legacy_formula("lynns-lab/XcodeMCPKit", self.digest))
+        self.tap.formula = legacy_formula("lynnswap/XcodeMCPKit", self.digest).replace("v1.2.3", "v1.2.2")
+        with self.assertRaises(release.HomebrewPending):
+            self.ready()
 
     def test_tagged_release_verifies_the_binary_and_recognizes_pending_updates(self):
         binary = self.root / BINARY_ARCHIVE
@@ -102,7 +115,7 @@ class HomebrewReadinessTests(unittest.TestCase):
             lambda t: setattr(t, "formula", t.formula.replace('  license', '  version "9.9.9"\n  license')),
             lambda t: setattr(t, "formula", self.expected),
             lambda t: setattr(t, "formula", t.formula.replace("arm64_tahoe", "arm64_sequoia")),
-            lambda t: setattr(t, "formula", t.formula.replace("lynnswap/homebrew-tap", "other/homebrew-tap")),
+            lambda t: setattr(t, "formula", t.formula.replace("lynns-lab/homebrew-tap", "other/homebrew-tap")),
             lambda t: setattr(t, "formula", t.formula.replace("releases/download/xcode-mcpkit-1.2.3", "releases/download/xcode-mcpkit-9.9.9")),
             lambda t: t.published.update(draft=True),
             lambda t: t.published.update(assets=[]),

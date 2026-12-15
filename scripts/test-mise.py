@@ -34,7 +34,7 @@ def main():
         # The candidate is still private, so serve it to the GitHub backend over loopback.
         url = f"http://127.0.0.1:{server.server_port}/{archive.name}"
         (root / "mise.toml").write_text(
-            '[tools."github:lynnswap/XcodeMCPKit"]\n'
+            '[tools."github:lynns-lab/XcodeMCPKit"]\n'
             f'version = {json.dumps(args.version.removeprefix("v"))}\n'
             'bin_path = "bin"\nstrip_components = 0\n'
             f'checksum = "sha256:{digest}"\n'
@@ -54,7 +54,7 @@ def main():
         finally:
             server.shutdown()
             thread.join()
-        prefix = Path(mise("where", "github:lynnswap/XcodeMCPKit", capture=True).stdout.strip())
+        prefix = Path(mise("where", "github:lynns-lab/XcodeMCPKit", capture=True).stdout.strip())
         command = Path(mise("which", "xcode-mcp-server", capture=True).stdout.strip())
         if not command.samefile(prefix / "libexec/xcode-mcp-server"):
             raise ValueError(f"mise selected an unexpected server: {command}")

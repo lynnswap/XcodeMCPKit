@@ -3,3 +3,4 @@ self-hosted-runner:
   # https://github.com/actions/runner-images/issues/14404
   labels:
     - xcode-27
+    - xcode-runnerkit-public

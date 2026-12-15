@@ -16,7 +16,7 @@ models in an owned headless process.
 For a new installation, use Homebrew or [pin a release with mise](#install-with-mise).
 
 ```bash
-brew install lynnswap/tap/xcode-mcpkit
+brew install lynns-lab/tap/xcode-mcpkit
 ```
 
 > [!NOTE]
@@ -24,7 +24,7 @@ brew install lynnswap/tap/xcode-mcpkit
 > run this command once to migrate to Homebrew, even if you have already run `brew install`:
 >
 > ```bash
-> curl -fsSL https://github.com/lynnswap/XcodeMCPKit/releases/latest/download/install.sh | sh
+> curl -fsSL https://raw.githubusercontent.com/lynns-lab/homebrew-tap/5c7f776c81e8e520a481be34e46b3935c7e8d415/scripts/install-homebrew.sh | /bin/bash -s -- xcode-mcpkit
 > ```
 >
 > Restart the server and connected MCP clients afterward.
@@ -88,12 +88,14 @@ Restart clients that are already running after changing their configuration.
 
 ## Install with mise
 
-Choose a [release](https://github.com/lynnswap/XcodeMCPKit/releases) that
+Choose a [release](https://github.com/lynns-lab/XcodeMCPKit/releases) that
 includes `xcode-mcpkit-darwin-arm64.tar.gz`. Replace `X.Y.Z` with the version
-without its leading `v` in your project's `mise.toml`.
+without its leading `v` in your project's `mise.toml`. If you already use
+`github:lynnswap/XcodeMCPKit`, rename that tool key to
+`github:lynns-lab/XcodeMCPKit` before updating the lockfile.
 
 ```toml
-[tools."github:lynnswap/XcodeMCPKit"]
+[tools."github:lynns-lab/XcodeMCPKit"]
 version = "X.Y.Z"
 asset_pattern = "xcode-mcpkit-darwin-arm64.tar.gz"
 bin_path = "bin"
@@ -104,8 +106,8 @@ From the project directory, lock the version and check the archive checksum
 in `mise.lock` against `SHA256SUMS.txt` from the same release.
 
 ```sh
-mise lock --platform macos-arm64 github:lynnswap/XcodeMCPKit
-mise install --locked github:lynnswap/XcodeMCPKit
+mise lock --platform macos-arm64 github:lynns-lab/XcodeMCPKit
+mise install --locked github:lynns-lab/XcodeMCPKit
 mise exec -- xcode-mcp-server
 ```
 
@@ -113,7 +115,7 @@ Keep the server running and [connect your MCP client](#connect-your-mcp-client).
 Commit `mise.toml` and `mise.lock` to share the version with your team. To
 upgrade, stop the server, change the version, repeat the commands above and
 restart connected clients. To uninstall that version, run
-`mise uninstall github:lynnswap/XcodeMCPKit@X.Y.Z`.
+`mise uninstall github:lynns-lab/XcodeMCPKit@X.Y.Z`.
 
 ## Other installation options
 
@@ -124,7 +126,7 @@ To build `main` locally, use a Swift 6.3+ toolchain and install it in a separate
 directory:
 
 ```bash
-git clone https://github.com/lynnswap/XcodeMCPKit.git
+git clone https://github.com/lynns-lab/XcodeMCPKit.git
 cd XcodeMCPKit
 swift run -c release xcode-mcp-install --bindir "$HOME/.local/opt/xcode-mcpkit-dev/bin"
 ```
@@ -154,7 +156,7 @@ subdirectory. Run `swift run -c release xcode-mcp-install --help` for details.
 For an old custom location, use the same `--prefix` or `--bindir`; for example:
 
 ```bash
-curl -fsSL https://github.com/lynnswap/XcodeMCPKit/releases/latest/download/install.sh | sh -s -- --bindir /path/to/bin
+curl -fsSL https://raw.githubusercontent.com/lynns-lab/homebrew-tap/5c7f776c81e8e520a481be34e46b3935c7e8d415/scripts/install-homebrew.sh | /bin/bash -s -- xcode-mcpkit --bindir /path/to/bin
 ```
 
 Only the specified old installation directory is migrated. If you keep copies
@@ -164,11 +166,14 @@ in multiple locations, repeat the migration with each location's `--bindir`.
 
 ## Update or uninstall a Homebrew installation
 
+For an existing installation, run `brew update` and check
+`brew list --formula --full-name`. If it still lists
+`lynnswap/tap/xcode-mcpkit`, use `lynnswap/tap` in the commands below.
+
 Stop the server before updating, then start it again:
 
 ```bash
-brew update
-brew upgrade lynnswap/tap/xcode-mcpkit
+brew upgrade lynns-lab/tap/xcode-mcpkit
 xcode-mcp-server
 ```
 

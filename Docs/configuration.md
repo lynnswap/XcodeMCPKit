@@ -204,7 +204,7 @@ Reuse depends on compiler support and matching compilation inputs. Custom paths
 outside Xcode's standard mappings may require project-specific
 `SWIFT_OTHER_PREFIX_MAPPINGS` / `CLANG_OTHER_PREFIX_MAPPINGS`. Projects using
 Swift macros can also require a build service that normalizes macro executable
-paths, such as the [custom Swift Build service](https://github.com/lynnswap/swift-build/tree/main/Utilities/CustomXcodeBuildService).
+paths, such as the [custom Swift Build service](https://github.com/lynns-lab/swift-build/tree/main/Utilities/CustomXcodeBuildService).
 
 ### Custom build services
 

@@ -252,7 +252,7 @@ jobs:
         with:
           client-id: ${{ vars.TAP_DISPATCH_APP_CLIENT_ID }}
           private-key: ${{ secrets.TAP_DISPATCH_APP_PRIVATE_KEY }}
-          owner: lynnswap
+          owner: lynns-lab
           repositories: homebrew-tap
           permission-actions: write
       - name: Dispatch the tap workflow

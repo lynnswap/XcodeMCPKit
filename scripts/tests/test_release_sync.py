@@ -25,7 +25,7 @@ def archive(files):
 class FakeCore:
     repository = "example/core"
 
-    def __init__(self):
+    def __init__(self, source_repository=None):
         sha = "a" * 40
         self.draft = dict(id=42, tag_name="v1.2.3", target_commitish=sha, name="v1.2.3",
                           body="Approved notes", draft=True, prerelease=False)
@@ -39,7 +39,7 @@ class FakeCore:
         self.previous_jobs = []
         self.calls = []
         digest = hashlib.sha256(b"prepared source").hexdigest()
-        self.formula = legacy_formula(self.repository, digest)
+        self.formula = legacy_formula(source_repository or self.repository, digest)
         sums = (f"{digest}  xcode-mcpkit-1.2.3.tar.gz\n"
                 f"{hashlib.sha256(self.formula.encode()).hexdigest()}  xcode-mcpkit.rb\n")
         sums += f"{hashlib.sha256(b'installer').hexdigest()}  install.sh\n"
@@ -80,7 +80,7 @@ class ReleaseResumptionTests(unittest.TestCase):
     def setUp(self):
         self.core = FakeCore()
         block = ('\n  bottle do\n'
-                 '    root_url "https://github.com/lynnswap/homebrew-tap/releases/download/xcode-mcpkit-1.2.3"\n'
+                 '    root_url "https://github.com/lynns-lab/homebrew-tap/releases/download/xcode-mcpkit-1.2.3"\n'
                  f'    sha256 cellar: :any_skip_relocation, arm64_tahoe: "{"b" * 64}"\n  end\n')
         self.tap = FakeTap(self.core.formula.replace('  license "MIT"', '  license "MIT"' + block))
         self.bytes_patch = patch.object(sync, "artifact_bytes", side_effect=lambda gh, artifact_id: self.core.bytes[artifact_id])
@@ -104,6 +104,15 @@ class ReleaseResumptionTests(unittest.TestCase):
         self.assertEqual(value["job_id"], 105)
         self.assertEqual([call for call in self.core.calls if call[1] == "POST"], [("actions/jobs/105/rerun", "POST")])
         self.assertEqual(self.result()["status"], "running")
+
+    def test_pre_transfer_probe_cannot_verify_the_new_asset_owner(self):
+        self.core = FakeCore("lynnswap/XcodeMCPKit")
+        self.core.repository = "lynns-lab/XcodeMCPKit"
+        self.tap.formula = self.tap.formula.replace("example/core", "lynnswap/XcodeMCPKit")
+        result = self.result()
+        self.assertEqual(result["status"], "blocked")
+        self.assertIn("new release tag", result["reason"])
+        self.assert_no_writes()
 
     def test_waiting_tap_and_dry_run_never_mutate(self):
         self.tap.formula = self.tap.formula.replace("v1.2.3.tar.gz", "v1.2.2.tar.gz")

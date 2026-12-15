@@ -30,7 +30,7 @@ git push origin refs/tags/vX.Y.Z
    GitHub Latest unchanged.
 
 For stable versions, approve `release-publish` to request a Formula update.
-[The tap](https://github.com/lynnswap/homebrew-tap/blob/main/CONTRIBUTING.md)
+[The tap](https://github.com/lynns-lab/homebrew-tap/blob/main/CONTRIBUTING.md)
 checks both asset digests and the tagged Formula template. It packages the
 signed files into an `arm64_tahoe` bottle for macOS 26 and later. It checks
 normal bottle selection, CLI startup and signatures on macOS 26 and the
@@ -57,9 +57,9 @@ Retry the migration when the tap offers the renamed server.
 
    ```sh
    base64 -i /path/to/DeveloperID.p12 | tr -d '\n' |
-     gh secret set DEVELOPER_ID_P12_BASE64 --repo lynnswap/XcodeMCPKit --env release-signing
-   gh secret set DEVELOPER_ID_P12_PASSWORD --repo lynnswap/XcodeMCPKit --env release-signing
-   gh secret set NOTARY_API_PRIVATE_KEY --repo lynnswap/XcodeMCPKit --env release-signing \
+     gh secret set DEVELOPER_ID_P12_BASE64 --repo lynns-lab/XcodeMCPKit --env release-signing
+   gh secret set DEVELOPER_ID_P12_PASSWORD --repo lynns-lab/XcodeMCPKit --env release-signing
+   gh secret set NOTARY_API_PRIVATE_KEY --repo lynns-lab/XcodeMCPKit --env release-signing \
      < /path/to/AuthKey_KEY_ID.p8
    ```
 
@@ -68,15 +68,15 @@ Retry the migration when the tap offers the renamed server.
    issuer ID on `release-signing`.
 
    ```sh
-   gh variable set APPLE_TEAM_ID --repo lynnswap/XcodeMCPKit --body TEAM_ID
-   gh variable set NOTARY_API_KEY_ID --repo lynnswap/XcodeMCPKit --env release-signing --body KEY_ID
-   gh variable set NOTARY_API_ISSUER_ID --repo lynnswap/XcodeMCPKit --env release-signing --body ISSUER_ID
+   gh variable set APPLE_TEAM_ID --repo lynns-lab/XcodeMCPKit --body TEAM_ID
+   gh variable set NOTARY_API_KEY_ID --repo lynns-lab/XcodeMCPKit --env release-signing --body KEY_ID
+   gh variable set NOTARY_API_ISSUER_ID --repo lynns-lab/XcodeMCPKit --env release-signing --body ISSUER_ID
    ```
 
 The post-publication tap dispatch uses the existing `release-publish`
 environment. Allow deployment from release tags matching `v*` and keep
 `TAP_DISPATCH_APP_CLIENT_ID` and `TAP_DISPATCH_APP_PRIVATE_KEY` there. The
-GitHub App installation needs `Actions: write` on `lynnswap/homebrew-tap`.
+GitHub App installation needs `Actions: write` on `lynns-lab/homebrew-tap`.
 Keep the existing `main` deployment rule while legacy drafts still need it.
 Use the same Developer ID team as the tap's bottle verifier (`58KPFKMJJW`).
 
@@ -90,10 +90,15 @@ the archive digest. If publication already finished, the publisher verifies
 the assets without replacing them. Check the tap's Actions history before
 retrying a dispatch whose response was lost.
 
-For drafts prepared by the old workflow, use `resume-release.yml` on `main`
-after the matching bottle is public. This requires the original successful
-preparation and unexpired artifacts. A new release needs a new tag on a
-commit that contains the tag workflow.
+Reruns use the original workflow commit. Drafts prepared under
+`lynnswap/XcodeMCPKit` still require bottle URLs under `lynnswap/homebrew-tap`,
+so the resume workflow reports them as blocked after the transfer. Keep the
+existing draft and tag intact. For the next release, review the changes and
+use a new tag on a commit with the current release workflow.
+
+For other prepared drafts, run `resume-release.yml` on `main` after the
+matching bottle is public. This requires a successful preparation and
+unexpired artifacts.
 
 ## Local verification
 
