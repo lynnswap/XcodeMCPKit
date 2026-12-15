@@ -90,10 +90,15 @@ the archive digest. If publication already finished, the publisher verifies
 the assets without replacing them. Check the tap's Actions history before
 retrying a dispatch whose response was lost.
 
-For drafts prepared by the old workflow, use `resume-release.yml` on `main`
-after the matching bottle is public. This requires the original successful
-preparation and unexpired artifacts. A new release needs a new tag on a
-commit that contains the tag workflow.
+Reruns use the original workflow commit. Drafts prepared under
+`lynnswap/XcodeMCPKit` still require bottle URLs under `lynnswap/homebrew-tap`,
+so the resume workflow reports them as blocked after the transfer. Keep the
+existing draft and tag intact. For the next release, review the changes and
+use a new tag on a commit with the current release workflow.
+
+For other prepared drafts, run `resume-release.yml` on `main` after the
+matching bottle is public. This requires a successful preparation and
+unexpired artifacts.
 
 ## Local verification
 

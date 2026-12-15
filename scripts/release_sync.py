@@ -97,6 +97,14 @@ def prepared_candidate(github, draft, run):
         for name, data in files.items():
             (root / name).write_bytes(data)
         package_release.verify(root, draft["tag_name"], receipt["checksums_sha256"], legacy=True)
+        # A rerun checks out the original workflow SHA. Its probe requires
+        # the old tap owner even after GitHub changes the bottle asset URL.
+        source, _, _ = release.formula_archive(release.formula_string(files["xcode-mcpkit.rb"].decode(), "url"))
+        if source == "https://github.com/lynnswap/XcodeMCPKit" and github.repository == "lynns-lab/XcodeMCPKit":
+            raise release.ReleaseError(
+                "The original job cannot verify bottles under lynns-lab. Keep the draft and prepare a new release tag "
+                "on a reviewed commit with the current release workflow."
+            )
         evidence = release.verify_homebrew_ready(release.GitHub(release.HOMEBREW_TAP), draft["tag_name"], root)
     return dict(run_id=run["id"], run_attempt=run["run_attempt"], job_id=probe["id"],
                 release_id=draft["id"], version=draft["tag_name"], delivery=evidence), None
