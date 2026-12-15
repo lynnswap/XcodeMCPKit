@@ -54,7 +54,9 @@ jobs:
 
   package-build:
     name: Package Build (macOS)
-    runs-on: xcode-27
+    runs-on: >-
+      ${{ github.repository_id == '1149680581' && github.repository_owner_id == '350999201' &&
+          !inputs.source_sha && 'xcode-runnerkit-public' || 'xcode-27' }}
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -64,14 +66,19 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Select latest Xcode
-        id: toolchain
+      - name: Select latest Xcode on the hosted image
+        if: runner.environment == 'github-hosted'
         run: |
           set -euo pipefail
           xcode_path="$(
             ruby -e 'candidates = Dir["/Applications/Xcode*.app"].filter_map { |path| version = File.basename(path)[/\AXcode[_-](\d+(?:\.\d+)*)\.app\z/, 1]; version ? [version.split(".").map(&:to_i), path] : nil }; abort "No versioned Xcode apps found" if candidates.empty?; puts candidates.max_by(&:first).last'
           )"
           sudo xcode-select -s "${xcode_path}/Contents/Developer"
+
+      - name: Identify the selected Xcode
+        id: toolchain
+        run: |
+          set -euo pipefail
           xcodebuild -version
           swift --version
           cache_id="$(xcodebuild -version | tr '\n ' '--' | tr -cd '[:alnum:]._-')"
@@ -97,7 +104,9 @@ jobs:
   package-tests:
     name: Package Tests (macOS, ${{ matrix.shard }})
     needs: package-build
-    runs-on: xcode-27
+    runs-on: >-
+      ${{ github.repository_id == '1149680581' && github.repository_owner_id == '350999201' &&
+          !inputs.source_sha && 'xcode-runnerkit-public' || 'xcode-27' }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -115,14 +124,19 @@ jobs:
           # Building here must describe the same version as the build job.
           fetch-depth: 0
 
-      - name: Select latest Xcode
-        id: toolchain
+      - name: Select latest Xcode on the hosted image
+        if: runner.environment == 'github-hosted'
         run: |
           set -euo pipefail
           xcode_path="$(
             ruby -e 'candidates = Dir["/Applications/Xcode*.app"].filter_map { |path| version = File.basename(path)[/\AXcode[_-](\d+(?:\.\d+)*)\.app\z/, 1]; version ? [version.split(".").map(&:to_i), path] : nil }; abort "No versioned Xcode apps found" if candidates.empty?; puts candidates.max_by(&:first).last'
           )"
           sudo xcode-select -s "${xcode_path}/Contents/Developer"
+
+      - name: Identify the selected Xcode
+        id: toolchain
+        run: |
+          set -euo pipefail
           xcodebuild -version
           swift --version
           cache_id="$(xcodebuild -version | tr '\n ' '--' | tr -cd '[:alnum:]._-')"
