@@ -24,7 +24,7 @@ brew install lynns-lab/tap/xcode-mcpkit
 > run this command once to migrate to Homebrew, even if you have already run `brew install`:
 >
 > ```bash
-> curl -fsSL https://github.com/lynns-lab/XcodeMCPKit/releases/latest/download/install.sh | sh
+> curl -fsSL https://raw.githubusercontent.com/lynns-lab/homebrew-tap/5c7f776c81e8e520a481be34e46b3935c7e8d415/scripts/install-homebrew.sh | /bin/bash -s -- xcode-mcpkit
 > ```
 >
 > Restart the server and connected MCP clients afterward.
@@ -156,7 +156,7 @@ subdirectory. Run `swift run -c release xcode-mcp-install --help` for details.
 For an old custom location, use the same `--prefix` or `--bindir`; for example:
 
 ```bash
-curl -fsSL https://github.com/lynns-lab/XcodeMCPKit/releases/latest/download/install.sh | sh -s -- --bindir /path/to/bin
+curl -fsSL https://raw.githubusercontent.com/lynns-lab/homebrew-tap/5c7f776c81e8e520a481be34e46b3935c7e8d415/scripts/install-homebrew.sh | /bin/bash -s -- xcode-mcpkit --bindir /path/to/bin
 ```
 
 Only the specified old installation directory is migrated. If you keep copies
