@@ -250,7 +250,11 @@ def verify_homebrew_ready(github, tag, release_dir):
         actual_url = formula_string(formula, "url")
         if actual_url != expected_url:
             actual_repo, actual_tag, _ = formula_archive(actual_url)
-            if actual_repo == repository and actual_tag != tag:
+            # The current tap can still contain a source recipe approved before the transfer.
+            same_project = actual_repo == repository or {actual_repo, repository} == {
+                "https://github.com/lynnswap/XcodeMCPKit", "https://github.com/lynns-lab/XcodeMCPKit",
+            }
+            if same_project and actual_tag != tag:
                 raise HomebrewPending("The public Formula still names a different stable source tag.")
             raise ReleaseError("The public Formula does not match the prepared source URL.")
         if formula_string(formula, "sha256").lower() != source_digest:
@@ -268,7 +272,9 @@ def verify_homebrew_ready(github, tag, release_dir):
         revision = formula_number(formula, "revision")
         package_version = f"{version}_{revision}" if revision else version
         bottle_tag = f"xcode-mcpkit-{package_version}"
-        if root_url != f"https://github.com/{github.repository}/releases/download/{bottle_tag}":
+        asset_root = f"https://github.com/{github.repository}/releases/download/{bottle_tag}"
+        legacy_root = f"https://github.com/lynnswap/homebrew-tap/releases/download/{bottle_tag}"
+        if root_url != asset_root and (archive == BINARY_ARCHIVE or root_url != legacy_root):
             raise ReleaseError("The bottle URL does not name this version in the approved tap.")
         digests = re.findall(r'''^    sha256 [^\n]*\b(arm64_[a-z0-9_]+): ["']([0-9a-fA-F]{64})["'](?:\s+#.*)?$''',
                              bottle, re.MULTILINE)
@@ -293,7 +299,7 @@ def verify_homebrew_ready(github, tag, release_dir):
         if asset["state"] != "uploaded":
             raise HomebrewPending("The matching bottle upload is incomplete.")
         if (asset.get("digest") != "sha256:" + bottle_digest.lower()
-                or asset["browser_download_url"] != root_url + "/" + bottle_name):
+                or asset["browser_download_url"] != asset_root + "/" + bottle_name):
             raise ReleaseError("The public bottle asset does not match the Formula's SHA-256 and URL.")
         return dict(tap_sha=main_sha, formula_sha256=hashlib.sha256(formula.encode()).hexdigest(),
                     source_sha256=source_digest,
