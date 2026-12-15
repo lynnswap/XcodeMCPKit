@@ -90,7 +90,9 @@ Restart clients that are already running after changing their configuration.
 
 Choose a [release](https://github.com/lynns-lab/XcodeMCPKit/releases) that
 includes `xcode-mcpkit-darwin-arm64.tar.gz`. Replace `X.Y.Z` with the version
-without its leading `v` in your project's `mise.toml`.
+without its leading `v` in your project's `mise.toml`. If you already use
+`github:lynnswap/XcodeMCPKit`, rename that tool key to
+`github:lynns-lab/XcodeMCPKit` before updating the lockfile.
 
 ```toml
 [tools."github:lynns-lab/XcodeMCPKit"]
