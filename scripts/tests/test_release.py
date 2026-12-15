@@ -116,9 +116,9 @@ class ReleaseTests(unittest.TestCase):
 
     def test_stable_tag_notification_starts_only_the_main_tap_workflow(self):
         github = FakeGitHub()
-        release.dispatch_tap(github, "lynnswap/XcodeMCPKit", "v0.1.0", SHA, self.release_dir)
+        release.dispatch_tap(github, "lynns-lab/XcodeMCPKit", "v0.1.0", SHA, self.release_dir)
         self.assertEqual(github.writes, [("actions/workflows/update-formula.yml/dispatches", "POST",
-            dict(ref="main", inputs=dict(source_repository="lynnswap/XcodeMCPKit", source_tag="v0.1.0", source_sha=SHA,
+            dict(ref="main", inputs=dict(source_repository="lynns-lab/XcodeMCPKit", source_tag="v0.1.0", source_sha=SHA,
                 source_sha256=hashlib.sha256((self.release_dir / release.BINARY_ARCHIVE).read_bytes()).hexdigest(),
                 formula_sha256=hashlib.sha256((self.release_dir / "xcode-mcpkit.rb").read_bytes()).hexdigest())))])
         self.assertIsNone(github.tag)
@@ -126,17 +126,17 @@ class ReleaseTests(unittest.TestCase):
 
     def test_prereleases_and_invalid_tags_do_not_notify_the_stable_tap(self):
         github = FakeGitHub()
-        release.dispatch_tap(github, "lynnswap/XcodeMCPKit", "v0.3.5-rc.1", SHA, self.release_dir)
+        release.dispatch_tap(github, "lynns-lab/XcodeMCPKit", "v0.3.5-rc.1", SHA, self.release_dir)
         for tag in ("custom-v0.1.0", "main", "v0.1.0\n", "v0.1.0; command"):
             with self.subTest(tag=tag), self.assertRaises((release.ReleaseError, ValueError, subprocess.CalledProcessError)):
-                release.dispatch_tap(github, "lynnswap/XcodeMCPKit", tag, SHA, self.release_dir)
+                release.dispatch_tap(github, "lynns-lab/XcodeMCPKit", tag, SHA, self.release_dir)
         self.assertEqual(github.calls, [])
 
     def test_failed_notification_reports_the_remaining_tag_without_retrying(self):
         github = FakeGitHub()
         github.dispatch_error = True
         with self.assertRaisesRegex(release.ReleaseError, "Release v0.1.0 remains published"):
-            release.dispatch_tap(github, "lynnswap/XcodeMCPKit", "v0.1.0", SHA, self.release_dir)
+            release.dispatch_tap(github, "lynns-lab/XcodeMCPKit", "v0.1.0", SHA, self.release_dir)
         self.assertEqual(len(github.writes), 1)
 
     def test_annotated_tags_are_peeled(self):

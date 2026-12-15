@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 from package_release import BINARY_ARCHIVE, asset_names, is_prerelease, verify as verify_package
 
-HOMEBREW_TAP = "lynnswap/homebrew-tap"
+HOMEBREW_TAP = "lynns-lab/homebrew-tap"
 
 
 class ReleaseError(Exception):

@@ -52,12 +52,12 @@ def render_installer(source, commit):
     ], text=True))
     if not re.fullmatch(r"[0-9a-f]{40}", pin["revision"]) or not re.fullmatch(r"[0-9a-f]{64}", pin["sha256"]):
         raise ValueError("The installer requires an immutable tap revision and SHA-256.")
-    url = f"https://raw.githubusercontent.com/lynnswap/homebrew-tap/{pin['revision']}/scripts/install-homebrew.sh"
+    url = f"https://raw.githubusercontent.com/lynns-lab/homebrew-tap/{pin['revision']}/scripts/install-homebrew.sh"
     with urllib.request.urlopen(url, timeout=30) as response:
         engine = response.read()
     if hashlib.sha256(engine).hexdigest() != pin["sha256"]:
         raise ValueError("Shared installer checksum mismatch.")
-    return (f"#!/bin/sh\n# Shared installer: lynnswap/homebrew-tap@{pin['revision']}\n"
+    return (f"#!/bin/sh\n# Shared installer: lynns-lab/homebrew-tap@{pin['revision']}\n"
             + "exec /bin/bash -c " + shlex.quote(engine.decode("utf-8"))
             + ' install.sh xcode-mcpkit "$@"\n')
 
