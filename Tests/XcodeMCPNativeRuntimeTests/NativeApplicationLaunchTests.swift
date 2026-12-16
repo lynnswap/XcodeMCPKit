@@ -30,10 +30,7 @@ struct NativeApplicationLaunchTests {
         #expect(!process.canResume(in: device, allowTestAgent: true))
     }
 
-    @Test(arguments: [false, true], [false, true])
-    func onlyAnActiveTestRequestResumesItsStoppedHost(cancelled: Bool, hostless: Bool) async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let device = UUID()
+    private func makeTestHost(in root: URL, device: UUID, hostless: Bool) async throws -> Process {
         let data = root.appendingPathComponent("\(device)/data")
         let directory = hostless
             ? root.appendingPathComponent("Xcode.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Xcode/Agents")
@@ -41,14 +38,24 @@ struct NativeApplicationLaunchTests {
         try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let executable = directory.appendingPathComponent(hostless ? "xctest" : "Fixture")
-        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: executable)
+        // macOS can terminate a relocated system executable for violating its launch constraints.
+        let source = root.appendingPathComponent("host.c")
+        try Data("#include <unistd.h>\nint main(void) { sleep(60); return 0; }\n".utf8).write(to: source)
+        try await previewBinaryOutput("/usr/bin/xcrun", ["--sdk", "macosx", "clang", source.path, "-o", executable.path])
         let process = Process()
         process.executableURL = executable
         process.currentDirectoryURL = data
-        process.arguments = ["60"]
+        return process
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func onlyAnActiveTestRequestResumesItsStoppedHost(cancelled: Bool, hostless: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let device = UUID()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let process = try await makeTestHost(in: root, device: device, hostless: hostless)
         defer {
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-            try? FileManager.default.removeItem(at: root)
         }
         try process.run()
         #expect(kill(process.processIdentifier, SIGSTOP) == 0)
@@ -75,18 +82,8 @@ struct NativeApplicationLaunchTests {
     func cancellationReapsOnlyTheOwnedSuspendedProcess(debuggerIdentifier: String?, hostless: Bool) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let device = UUID()
-        let data = root.appendingPathComponent("\(device)/data")
-        let directory = hostless
-            ? root.appendingPathComponent("Xcode.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Xcode/Agents")
-            : data.appendingPathComponent("Containers/Bundle/Application/\(UUID())/Fixture.app")
-        try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let executable = directory.appendingPathComponent(hostless ? "xctest" : "Fixture")
-        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: executable)
-        let process = Process()
-        process.executableURL = executable
-        process.currentDirectoryURL = data
-        process.arguments = ["60"]
+        defer { try? FileManager.default.removeItem(at: root) }
+        let process = try await makeTestHost(in: root, device: device, hostless: hostless)
         let terminated = AsyncStream<Int32>.makeStream()
         process.terminationHandler = { process in
             terminated.continuation.yield(process.terminationStatus)
@@ -94,7 +91,6 @@ struct NativeApplicationLaunchTests {
         }
         defer {
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-            try? FileManager.default.removeItem(at: root)
         }
         try process.run()
         #expect(kill(process.processIdentifier, SIGSTOP) == 0)
