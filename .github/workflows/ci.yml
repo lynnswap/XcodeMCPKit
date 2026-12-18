@@ -40,9 +40,18 @@ concurrency:
 jobs:
   release-script-tests:
     name: Release Script Tests
-    runs-on: ubuntu-24.04
+    runs-on: xcode-runnerkit-public
     timeout-minutes: 5
     steps:
+      - name: Set up Python 3.13 in the public VM
+        if: runner.environment == 'self-hosted'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o python.tar.gz \
+            'https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-aarch64-apple-darwin-install_only_stripped.tar.gz'
+          echo 'd48c41b0e03bb060c3a87e18b00e4b1947671fb0286fa6c9066e1637f40c82c8  python.tar.gz' | shasum -a 256 --check
+          tar -xzf python.tar.gz
+          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,7 +65,7 @@ jobs:
     name: Package Build (macOS)
     runs-on: >-
       ${{ github.repository_id == '1149680581' && github.repository_owner_id == '350999201' &&
-          !inputs.source_sha && 'xcode-runnerkit-public' || 'xcode-27' }}
+          'xcode-runnerkit-public' || 'xcode-27' }}
     timeout-minutes: 10
     steps:
       - name: Verify Xcode 27.3 in the public VM
@@ -109,7 +118,7 @@ jobs:
     needs: package-build
     runs-on: >-
       ${{ github.repository_id == '1149680581' && github.repository_owner_id == '350999201' &&
-          !inputs.source_sha && 'xcode-runnerkit-public' || 'xcode-27' }}
+          'xcode-runnerkit-public' || 'xcode-27' }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -193,7 +202,9 @@ jobs:
     name: Process Tests (macOS, ${{ matrix.suite }})
     needs: package-build
     if: inputs.run_process_tests
-    runs-on: xcode-27
+    runs-on: >-
+      ${{ github.repository_id == '1149680581' && github.repository_owner_id == '350999201' &&
+          'xcode-runnerkit-public' || 'xcode-27' }}
     timeout-minutes: 25
     permissions:
       contents: read
@@ -215,9 +226,12 @@ jobs:
         id: toolchain
         run: |
           set -euo pipefail
-          xcode_path="$(
+          xcode_path=/Applications/Xcode.app
+          if [[ "$RUNNER_ENVIRONMENT" != self-hosted ]]; then
+            xcode_path="$(
             ruby -e 'candidates = Dir["/Applications/Xcode*.app"].filter_map { |path| version = File.basename(path)[/\AXcode[_-](\d+(?:\.\d+)*)\.app\z/, 1]; version ? [version.split(".").map(&:to_i), path] : nil }; abort "No versioned Xcode apps found" if candidates.empty?; puts candidates.max_by(&:first).last'
           )"
+          fi
           sudo xcode-select -s "${xcode_path}/Contents/Developer"
           xcodebuild -version
           swift --version
