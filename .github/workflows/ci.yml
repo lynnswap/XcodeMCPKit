@@ -233,8 +233,8 @@ jobs:
             xcode_path="$(
             ruby -e 'candidates = Dir["/Applications/Xcode*.app"].filter_map { |path| version = File.basename(path)[/\AXcode[_-](\d+(?:\.\d+)*)\.app\z/, 1]; version ? [version.split(".").map(&:to_i), path] : nil }; abort "No versioned Xcode apps found" if candidates.empty?; puts candidates.max_by(&:first).last'
           )"
+            sudo xcode-select -s "${xcode_path}/Contents/Developer"
           fi
-          sudo xcode-select -s "${xcode_path}/Contents/Developer"
           xcodebuild -version
           swift --version
           cache_id="$(xcodebuild -version | tr '\n ' '--' | tr -cd '[:alnum:]._-')"
