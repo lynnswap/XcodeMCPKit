@@ -216,6 +216,9 @@ jobs:
         suite:
           - XcodeMCPProcessRuntimeTests
     steps:
+      - name: Verify Xcode 27.3 in the public VM
+        if: runner.environment == 'self-hosted'
+        run: xcodebuild -version | grep -Fx 'Xcode 27.3'
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
