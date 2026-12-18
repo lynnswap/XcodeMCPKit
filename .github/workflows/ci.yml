@@ -40,7 +40,9 @@ concurrency:
 jobs:
   release-script-tests:
     name: Release Script Tests
-    runs-on: xcode-runnerkit-public
+    runs-on: >-
+      ${{ github.repository_id == '1149680581' && github.repository_owner_id == '350999201' &&
+          'xcode-runnerkit-public' || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
       - name: Set up Python 3.13 in the public VM

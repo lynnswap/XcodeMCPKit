@@ -48,7 +48,9 @@ jobs:
   package:
     name: Build release assets
     needs: prepare
-    runs-on: xcode-runnerkit-public
+    runs-on: >-
+      ${{ github.repository_id == '1149680581' && github.repository_owner_id == '350999201' &&
+          'xcode-runnerkit-public' || 'xcode-27' }}
     timeout-minutes: 45
     outputs:
       artifact_id: ${{ steps.package.outputs.artifact-id }}
