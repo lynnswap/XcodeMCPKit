@@ -19,11 +19,22 @@ env:
 jobs:
   prepare:
     name: Check release tag
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ github.repository_id == '1149680581' && github.repository_owner_id == '350999201' &&
+          'xcode-runnerkit-public' || 'ubuntu-24.04' }}
     outputs:
       prerelease: ${{ steps.tag.outputs.prerelease }}
       commit: ${{ steps.tag.outputs.commit }}
     steps:
+      - name: Set up Python 3.13 in the public VM
+        if: runner.environment == 'self-hosted'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o python.tar.gz \
+            'https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-aarch64-apple-darwin-install_only_stripped.tar.gz'
+          echo 'd48c41b0e03bb060c3a87e18b00e4b1947671fb0286fa6c9066e1637f40c82c8  python.tar.gz' | shasum -a 256 --check
+          tar -xzf python.tar.gz
+          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -48,11 +59,16 @@ jobs:
   package:
     name: Build release assets
     needs: prepare
-    runs-on: xcode-27
+    runs-on: >-
+      ${{ github.repository_id == '1149680581' && github.repository_owner_id == '350999201' &&
+          'xcode-runnerkit-public' || 'xcode-27' }}
     timeout-minutes: 45
     outputs:
       artifact_id: ${{ steps.package.outputs.artifact-id }}
     steps:
+      - name: Verify Xcode 27.3 in the public VM
+        if: runner.environment == 'self-hosted'
+        run: xcodebuild -version | grep -Fx 'Xcode 27.3'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -112,11 +128,22 @@ jobs:
   assets:
     name: Prepare the release and Homebrew Formula
     needs: [prepare, sign]
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ github.repository_id == '1149680581' && github.repository_owner_id == '350999201' &&
+          'xcode-runnerkit-public' || 'ubuntu-24.04' }}
     outputs:
       artifact_id: ${{ steps.assets.outputs.artifact-id }}
     timeout-minutes: 10
     steps:
+      - name: Set up Python 3.13 in the public VM
+        if: runner.environment == 'self-hosted'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o python.tar.gz \
+            'https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-aarch64-apple-darwin-install_only_stripped.tar.gz'
+          echo 'd48c41b0e03bb060c3a87e18b00e4b1947671fb0286fa6c9066e1637f40c82c8  python.tar.gz' | shasum -a 256 --check
+          tar -xzf python.tar.gz
+          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -181,13 +208,24 @@ jobs:
   notes:
     name: Generate release notes
     needs: [prepare, verify]
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ github.repository_id == '1149680581' && github.repository_owner_id == '350999201' &&
+          'xcode-runnerkit-public' || 'ubuntu-24.04' }}
     # GitHub's generate-notes endpoint requires Contents write.
     permissions:
       contents: write
     outputs:
       artifact_id: ${{ steps.notes.outputs.artifact-id }}
     steps:
+      - name: Install GitHub CLI in the public VM
+        if: runner.environment == 'self-hosted'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --silent --show-error --retry 3 \
+            https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_macOS_arm64.zip -o gh.zip
+          echo '1d64e18a3b08c9c22109179b4c7e71efee59851afdcf36a67f0dbedbb77dc509  gh.zip' | shasum -a 256 --check
+          unzip -q gh.zip 'gh_2.108.0_macOS_arm64/bin/gh'
+          echo "$RUNNER_TEMP/gh_2.108.0_macOS_arm64/bin" >> "$GITHUB_PATH"
       - name: Generate the title and notes once for all publication attempts
         env:
           GH_TOKEN: ${{ github.token }}
