@@ -278,7 +278,9 @@ jobs:
     name: Package Checks
     needs: [release-script-tests, package-tests, process-tests]
     if: always()
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ github.repository_id == '1149680581' && github.repository_owner_id == '350999201' &&
+          'xcode-runnerkit-public' || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
       - name: Require successful package and requested process tests
