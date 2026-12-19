@@ -40,20 +40,11 @@ concurrency:
 jobs:
   release-script-tests:
     name: Release Script Tests
-    runs-on: >-
-      ${{ github.repository_id == '1149680581' && github.repository_owner_id == '350999201' &&
-          'xcode-runnerkit-public' || 'ubuntu-24.04' }}
+    # Public VMs run these in Package Checks on the same checkout.
+    if: github.repository_id != '1149680581' || github.repository_owner_id != '350999201'
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Set up Python 3.13 in the public VM
-        if: runner.environment == 'self-hosted'
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl -fsSL --retry 3 -o python.tar.gz \
-            'https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-aarch64-apple-darwin-install_only_stripped.tar.gz'
-          echo 'd48c41b0e03bb060c3a87e18b00e4b1947671fb0286fa6c9066e1637f40c82c8  python.tar.gz' | shasum -a 256 --check
-          tar -xzf python.tar.gz
-          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,22 +54,26 @@ jobs:
       - name: Test release preparation and publication
         run: python3 -m unittest discover -s scripts/tests -v
 
-  package-build:
-    name: Package Build (macOS)
+  checks:
+    name: Package Checks
+    needs: release-script-tests
+    if: ${{ !cancelled() }}
     runs-on: >-
       ${{ github.repository_id == '1149680581' && github.repository_owner_id == '350999201' &&
           'xcode-runnerkit-public' || 'xcode-27' }}
-    timeout-minutes: 10
+    timeout-minutes: 65
     steps:
-      - name: Verify Xcode 27.3 in the public VM
-        if: runner.environment == 'self-hosted'
-        run: xcodebuild -version | grep -Fx 'Xcode 27.3'
       - name: Checkout
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.source_sha || github.sha }}
           persist-credentials: false
           fetch-depth: 0
+
+      - name: Verify Xcode 27.3 in the public VM
+        if: runner.environment == 'self-hosted'
+        run: xcodebuild -version | grep -Fx 'Xcode 27.3'
 
       - name: Select latest Xcode on the hosted image
         if: runner.environment == 'github-hosted'
@@ -99,7 +94,8 @@ jobs:
           echo "cache-id=${cache_id}" >> "$GITHUB_OUTPUT"
 
       - name: Restore SwiftPM build cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .build
           key: spm-build-v2-debug-strict-minimal-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cache-id }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-${{ inputs.source_sha || github.sha }}
@@ -113,185 +109,75 @@ jobs:
         run: ./scripts/verify-server-target-boundaries.sh
 
       - name: Build package tests
+        id: build
+        timeout-minutes: 15
         run: swift build --build-tests -Xswiftc -strict-concurrency=minimal
 
-  package-tests:
-    name: Package Tests (macOS, ${{ matrix.shard }})
-    needs: package-build
-    runs-on: >-
-      ${{ github.repository_id == '1149680581' && github.repository_owner_id == '350999201' &&
-          'xcode-runnerkit-public' || 'xcode-27' }}
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        shard:
-          - XcodeMCPServerRuntimeTests
-          - ServerIntegrationTests
-          - remaining
-    steps:
-      - name: Verify Xcode 27.3 in the public VM
-        if: runner.environment == 'self-hosted'
-        run: xcodebuild -version | grep -Fx 'Xcode 27.3'
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.source_sha || github.sha }}
-          persist-credentials: false
-          # Building here must describe the same version as the build job.
-          fetch-depth: 0
-
-      - name: Select latest Xcode on the hosted image
-        if: runner.environment == 'github-hosted'
-        run: |
-          set -euo pipefail
-          xcode_path="$(
-            ruby -e 'candidates = Dir["/Applications/Xcode*.app"].filter_map { |path| version = File.basename(path)[/\AXcode[_-](\d+(?:\.\d+)*)\.app\z/, 1]; version ? [version.split(".").map(&:to_i), path] : nil }; abort "No versioned Xcode apps found" if candidates.empty?; puts candidates.max_by(&:first).last'
-          )"
-          sudo xcode-select -s "${xcode_path}/Contents/Developer"
-
-      - name: Identify the selected Xcode
-        id: toolchain
-        run: |
-          set -euo pipefail
-          xcodebuild -version
-          swift --version
-          cache_id="$(xcodebuild -version | tr '\n ' '--' | tr -cd '[:alnum:]._-')"
-          echo "cache-id=${cache_id}" >> "$GITHUB_OUTPUT"
-
-      # Runner images can differ in their Xcode build, and products of another Xcode build
-      # cannot be reused. Without the build job's products, build with this runner's Xcode,
-      # starting from an earlier cache for the same Xcode build when there is one.
-      - name: Restore built package tests
-        id: built
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # All test groups use the local build. Only main seeds caches for future runs.
+      - name: Save SwiftPM build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .build
-          key: spm-build-v2-debug-strict-minimal-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cache-id }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-${{ inputs.source_sha || github.sha }}
-          restore-keys: |
-            spm-build-v2-debug-strict-minimal-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cache-id }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
-      - name: Build package tests for this runner's Xcode
-        if: steps.built.outputs.cache-hit != 'true'
-        timeout-minutes: 15
-        run: |
-          ./scripts/restore-source-mtimes.sh
-          swift build --build-tests -Xswiftc -strict-concurrency=minimal
-
-      - name: Run package tests
+      - name: Run server runtime tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 10
         run: |
-          case "${{ matrix.shard }}" in
-            remaining)
-              ./scripts/ci-test-watchdog.sh swift test \
-                --skip-build \
-                --no-parallel \
-                --skip 'XcodeMCPServerRuntimeTests|ServerIntegrationTests' \
-                -Xswiftc -strict-concurrency=minimal
-              exit 0
-              ;;
-            *)
-              filter='${{ matrix.shard }}'
-              ;;
-          esac
           ./scripts/ci-test-watchdog.sh swift test \
-            --skip-build \
-            --no-parallel \
-            --filter "${filter}" \
+            --skip-build --no-parallel \
+            --filter XcodeMCPServerRuntimeTests \
             -Xswiftc -strict-concurrency=minimal
 
-  process-tests:
-    name: Process Tests (macOS, ${{ matrix.suite }})
-    needs: package-build
-    if: inputs.run_process_tests
-    runs-on: >-
-      ${{ github.repository_id == '1149680581' && github.repository_owner_id == '350999201' &&
-          'xcode-runnerkit-public' || 'xcode-27' }}
-    timeout-minutes: 25
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        suite:
-          - XcodeMCPProcessRuntimeTests
-    steps:
-      - name: Verify Xcode 27.3 in the public VM
-        if: runner.environment == 'self-hosted'
-        run: xcodebuild -version | grep -Fx 'Xcode 27.3'
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.source_sha || github.sha }}
-          persist-credentials: false
-          # Building here must describe the same version as the build job.
-          fetch-depth: 0
-
-      - name: Select latest Xcode
-        id: toolchain
+      - name: Run server integration tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 10
         run: |
-          set -euo pipefail
-          xcode_path=/Applications/Xcode.app
-          if [[ "$RUNNER_ENVIRONMENT" != self-hosted ]]; then
-            xcode_path="$(
-            ruby -e 'candidates = Dir["/Applications/Xcode*.app"].filter_map { |path| version = File.basename(path)[/\AXcode[_-](\d+(?:\.\d+)*)\.app\z/, 1]; version ? [version.split(".").map(&:to_i), path] : nil }; abort "No versioned Xcode apps found" if candidates.empty?; puts candidates.max_by(&:first).last'
-          )"
-            sudo xcode-select -s "${xcode_path}/Contents/Developer"
-          fi
-          xcodebuild -version
-          swift --version
-          cache_id="$(xcodebuild -version | tr '\n ' '--' | tr -cd '[:alnum:]._-')"
-          echo "cache-id=${cache_id}" >> "$GITHUB_OUTPUT"
+          ./scripts/ci-test-watchdog.sh swift test \
+            --skip-build --no-parallel \
+            --filter ServerIntegrationTests \
+            -Xswiftc -strict-concurrency=minimal
 
-      # Runner images can differ in their Xcode build, and products of another Xcode build
-      # cannot be reused. Without the build job's products, build with this runner's Xcode,
-      # starting from an earlier cache for the same Xcode build when there is one.
-      - name: Restore built package tests
-        id: built
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .build
-          key: spm-build-v2-debug-strict-minimal-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cache-id }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-${{ inputs.source_sha || github.sha }}
-          restore-keys: |
-            spm-build-v2-debug-strict-minimal-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cache-id }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-
-
-      - name: Build package tests for this runner's Xcode
-        if: steps.built.outputs.cache-hit != 'true'
-        timeout-minutes: 15
+      - name: Run remaining package tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 10
         run: |
-          ./scripts/restore-source-mtimes.sh
-          swift build --build-tests -Xswiftc -strict-concurrency=minimal
+          ./scripts/ci-test-watchdog.sh swift test \
+            --skip-build --no-parallel \
+            --skip 'XcodeMCPServerRuntimeTests|ServerIntegrationTests' \
+            -Xswiftc -strict-concurrency=minimal
 
       - name: Run process tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.run_process_tests }}
         timeout-minutes: 10
         env:
           XCODE_MCP_RUN_PROCESS_TESTS: "1"
         run: |
           ./scripts/ci-test-watchdog.sh swift test \
-            --skip-build \
-            --no-parallel \
-            --filter "${{ matrix.suite }}" \
+            --skip-build --no-parallel \
+            --filter XcodeMCPProcessRuntimeTests \
             -Xswiftc -strict-concurrency=minimal
 
+      - name: Set up Python 3.13 in the public VM
+        id: python
+        if: ${{ !cancelled() && runner.environment == 'self-hosted' && steps.checkout.outcome == 'success' }}
+        timeout-minutes: 5
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o python.tar.gz \
+            'https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-aarch64-apple-darwin-install_only_stripped.tar.gz'
+          echo 'd48c41b0e03bb060c3a87e18b00e4b1947671fb0286fa6c9066e1637f40c82c8  python.tar.gz' | shasum -a 256 --check
+          tar -xzf python.tar.gz
+          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
 
-  checks:
-    name: Package Checks
-    needs: [release-script-tests, package-tests, process-tests]
-    if: always()
-    runs-on: >-
-      ${{ github.repository_id == '1149680581' && github.repository_owner_id == '350999201' &&
-          'xcode-runnerkit-public' || 'ubuntu-24.04' }}
-    timeout-minutes: 5
-    steps:
-      - name: Require successful package and requested process tests
+      - name: Test release preparation and publication
+        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
+        timeout-minutes: 5
+        run: python3 -m unittest discover -s scripts/tests -v
+
+      - name: Require successful hosted release script tests
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' }}
         env:
           SCRIPT_RESULT: ${{ needs.release-script-tests.result }}
-          PACKAGE_RESULT: ${{ needs.package-tests.result }}
-          PROCESS_RESULT: ${{ needs.process-tests.result }}
-          PROCESS_REQUIRED: ${{ inputs.run_process_tests }}
-        run: |
-          test "$SCRIPT_RESULT" = success
-          test "$PACKAGE_RESULT" = success
-          if [[ "$PROCESS_REQUIRED" == true ]]; then
-            test "$PROCESS_RESULT" = success
-          fi
+        run: test "$SCRIPT_RESULT" = success
