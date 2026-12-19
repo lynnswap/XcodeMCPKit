@@ -94,8 +94,8 @@ jobs:
           echo "cache-id=${cache_id}" >> "$GITHUB_OUTPUT"
 
       - name: Restore SwiftPM build cache
-        if: runner.environment == 'github-hosted'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .build
           key: spm-build-v2-debug-strict-minimal-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cache-id }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-${{ inputs.source_sha || github.sha }}
@@ -103,7 +103,6 @@ jobs:
             spm-build-v2-debug-strict-minimal-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cache-id }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-
 
       - name: Restore source modification times
-        if: runner.environment == 'github-hosted'
         run: ./scripts/restore-source-mtimes.sh
 
       - name: Verify server target boundaries
@@ -113,6 +112,14 @@ jobs:
         id: build
         timeout-minutes: 15
         run: swift build --build-tests -Xswiftc -strict-concurrency=minimal
+
+      # All test groups use the local build. Only main seeds caches for future runs.
+      - name: Save SwiftPM build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .build
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
       - name: Run server runtime tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
